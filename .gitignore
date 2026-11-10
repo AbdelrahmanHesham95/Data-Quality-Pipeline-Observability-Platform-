@@ -1,0 +1,6 @@
+data/
+airflow/logs/
+output/
+.env
+__pycache__/
+*.pyc
