@@ -61,5 +61,49 @@ services:
       airflow-init:
         condition: service_completed_successfully
 
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+    volumes:
+      - mssqldata:/var/opt/mssql
+    ports:
+      - "14333:1433"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/1433'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: ./app
+    working_dir: /app
+    user: "${AIRFLOW_UID:-1000}:0"
+    command: ["sleep", "infinity"]
+    environment:
+      PYTHONPATH: /app
+      MSSQL_HOST: mssql
+      MSSQL_PORT: "1433"
+      MSSQL_DB: BankDemo
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+      MSSQL_READER_USER: dq_reader
+      MSSQL_READER_PASSWORD: ${MSSQL_READER_PASSWORD}
+      MSSQL_WRITER_USER: dq_writer
+      MSSQL_WRITER_PASSWORD: ${MSSQL_WRITER_PASSWORD}
+      OPS_DSN: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    volumes:
+      - ./src:/app/src
+      - ./scripts:/app/scripts
+      - ./mssql:/app/mssql
+      - ./output:/app/output
+    depends_on:
+      mssql:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  mssqldata:
