@@ -1,0 +1,97 @@
+"""Profile the data: how many nulls, distinct values, min, max, top values.
+
+Reads real data, so it is separate from the schema scan and you choose when to
+run it. For big tables pass sample_rows=N to look at only the first N rows
+(counts then describe the sample, and the profile says so).
+"""
+from __future__ import annotations
+
+from typing import Callable
+
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
+from src.inspector.model import ColumnProfile, DatabaseMeta, Table
+
+# Column families we can safely ask MIN/MAX/DISTINCT of.
+COMPARABLE = {"string", "integer", "decimal", "date", "timestamp", "time"}
+DISTINCT_ONLY = {"boolean"}            # DISTINCT works, MIN/MAX does not (SQL Server bit)
+TOP_MAX_DISTINCT = 50                  # list top values only for columns this small
+CHUNK = 20                             # columns per query
+
+
+def _source(engine: Engine, table: Table, sample_rows: int | None) -> str:
+    """The FROM part: the whole table, or its first N rows."""
+    q = engine.dialect.identifier_preparer.quote_identifier
+    full = f"{q(table.schema)}.{q(table.name)}"
+    if not sample_rows:
+        return f"{full} t"
+    n = int(sample_rows)
+    dialect = engine.dialect.name
+    if dialect == "mssql":
+        return f"(SELECT TOP ({n}) * FROM {full}) t"
+    if dialect == "oracle":
+        return f"(SELECT * FROM {full} FETCH FIRST {n} ROWS ONLY) t"
+    return f"(SELECT * FROM {full} LIMIT {n}) t"      # postgresql, sqlite
+
+
+def profile_table(engine: Engine, table: Table, top_n: int = 5,
+                  sample_rows: int | None = None) -> None:
+    """Fill in Column.profile for every column of one table."""
+    q = engine.dialect.identifier_preparer.quote_identifier
+    source = _source(engine, table, sample_rows)
+    columns = list(table.columns)
+
+    with engine.connect() as conn:
+        for start in range(0, len(columns), CHUNK):
+            chunk = columns[start:start + CHUNK]
+            parts = ["COUNT(*) AS n_rows"]
+            for i, c in enumerate(chunk):
+                col = f"t.{q(c.name)}"
+                parts.append(f"COUNT({col}) AS nn_{i}")
+                if c.generic_type in COMPARABLE | DISTINCT_ONLY:
+                    parts.append(f"COUNT(DISTINCT {col}) AS d_{i}")
+                if c.generic_type in COMPARABLE:
+                    parts.append(f"MIN({col}) AS mn_{i}")
+                    parts.append(f"MAX({col}) AS mx_{i}")
+            row = conn.execute(text(f"SELECT {', '.join(parts)} FROM {source}")).one()._mapping
+
+            for i, c in enumerate(chunk):
+                rows = int(row["n_rows"])
+                non_null = int(row[f"nn_{i}"])
+                nulls = rows - non_null
+                distinct = row[f"d_{i}"] if f"d_{i}" in row else None
+                mn = row[f"mn_{i}"] if f"mn_{i}" in row else None
+                mx = row[f"mx_{i}"] if f"mx_{i}" in row else None
+                c.profile = ColumnProfile(
+                    rows=rows, non_null=non_null, null_count=nulls,
+                    null_pct=round(100.0 * nulls / rows, 2) if rows else 0.0,
+                    distinct=int(distinct) if distinct is not None else None,
+                    min_value=None if mn is None else str(mn),
+                    max_value=None if mx is None else str(mx),
+                    sampled=bool(sample_rows),
+                )
+
+        # most common values, only for columns with few distinct values
+        for c in columns:
+            p = c.profile
+            if p is None or not p.distinct or p.distinct > TOP_MAX_DISTINCT:
+                continue
+            col = f"t.{q(c.name)}"
+            sql = (f"SELECT {col} AS v, COUNT(*) AS n FROM {source} "
+                   f"WHERE {col} IS NOT NULL GROUP BY {col} ORDER BY COUNT(*) DESC")
+            result = conn.execute(text(sql))
+            p.top_values = [[str(v), int(n)] for v, n in result.fetchmany(top_n)]
+            result.close()
+
+
+def profile_database(engine: Engine, meta: DatabaseMeta, top_n: int = 5,
+                     sample_rows: int | None = None,
+                     progress: Callable[[str], None] | None = None) -> None:
+    """Profile every table (views are skipped)."""
+    for table in meta.tables:
+        if table.kind != "table":
+            continue
+        if progress:
+            progress(table.full_name)
+        profile_table(engine, table, top_n, sample_rows)
