@@ -1,0 +1,6 @@
+# Docker Compose reads this file automatically, next to docker-compose.yml.
+# It only ADDS the web page's port to the app container, so docker-compose.yml stays as it is.
+services:
+  app:
+    ports:
+      - "8501:8501"
