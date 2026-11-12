@@ -1,0 +1,125 @@
+# A saved job. Safe to keep in Git: logins are never written in this file.
+job: bankdemo_daily
+description: Every planted defect in BankDemo
+connection: demo
+results: [checked, local]
+tolerance_pct: 0.0
+enabled: true
+
+checks:
+- id: null_email
+  type: not_null
+  table: core.customer
+  columns: [email]
+  severity: warning
+  description: Every customer should have an email address.
+- id: invalid_email_format
+  type: pattern
+  table: core.customer
+  columns: [email]
+  params: {like: '%@%'}
+  severity: warning
+  description: An email address must contain an @ sign.
+- id: null_birth_date
+  type: not_null
+  table: core.customer
+  columns: [birth_date]
+  severity: warning
+  description: Every customer should have a birth date.
+- id: future_birth_date
+  type: range
+  table: core.customer
+  columns: [birth_date]
+  params: {max: now}
+  severity: error
+  description: A birth date cannot be in the future.
+- id: duplicate_national_id
+  type: unique
+  table: core.customer
+  columns: [national_id]
+  severity: error
+  description: Two customers must not share a national id.
+- id: unknown_currency_code
+  type: referential
+  table: core.account
+  columns: [currency_code]
+  params: {ref_table: ref.currency, ref_column: currency_code}
+  severity: error
+  description: Every account currency must exist in ref.currency.
+- id: unknown_status
+  type: allowed_values
+  table: core.account
+  columns: [status]
+  params:
+    values: [ACTIVE, DORMANT, CLOSED]
+  severity: warning
+  description: Account status must be ACTIVE, DORMANT or CLOSED.
+- id: negative_balance
+  type: range
+  table: core.account
+  columns: [balance]
+  params: {min: 0}
+  severity: warning
+  description: An account balance should not be negative.
+- id: orphan_account_id
+  type: referential
+  table: core.transaction
+  columns: [account_id]
+  params: {ref_table: core.account, ref_column: account_id}
+  severity: error
+  description: Every transaction must belong to an existing account.
+- id: negative_amount
+  type: range
+  table: core.transaction
+  columns: [amount]
+  params: {min: 0}
+  severity: warning
+  description: A transaction amount should not be negative.
+- id: zero_amount
+  type: forbidden_values
+  table: core.transaction
+  columns: [amount]
+  params:
+    values: [0]
+  severity: warning
+  description: A transaction amount should not be zero.
+- id: future_txn_date
+  type: range
+  table: core.transaction
+  columns: [txn_date]
+  params: {max: now}
+  severity: error
+  description: A transaction cannot be dated in the future.
+- id: null_channel
+  type: not_null
+  table: core.transaction
+  columns: [channel]
+  severity: warning
+  description: Every transaction should record its channel.
+- id: orphan_customer_id
+  type: referential
+  table: core.loan
+  columns: [customer_id]
+  params: {ref_table: core.customer, ref_column: customer_id}
+  severity: error
+  description: Every loan must belong to an existing customer.
+- id: end_before_start
+  type: column_compare
+  table: core.loan
+  columns: [end_date, start_date]
+  params: {op: '>='}
+  severity: error
+  description: A loan cannot end before it starts.
+- id: customer_has_rows
+  type: row_count
+  table: core.customer
+  params: {min: 1}
+  severity: warning
+  description: The customer table should not be empty.
+- id: balance_is_decimal
+  type: column_type
+  table: core.account
+  columns: [balance]
+  params: {expected: decimal}
+  severity: warning
+  description: The balance column should hold decimal numbers.

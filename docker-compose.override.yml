@@ -1,6 +1,10 @@
 # Docker Compose reads this file automatically, next to docker-compose.yml.
-# It only ADDS the web page's port to the app container, so docker-compose.yml stays as it is.
+# It only ADDS things to the app container, so docker-compose.yml stays as it is:
+#   - the web page's port 8501
+#   - the jobs/ folder, so saved jobs are real files in your project (and can go into Git)
 services:
   app:
     ports:
       - "8501:8501"
+    volumes:
+      - ./jobs:/app/jobs
