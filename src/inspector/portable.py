@@ -6,7 +6,7 @@ triggers, sequences, comments, row counts) come in Step 3.3.
 """
 from __future__ import annotations
 
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 from src.inspector.model import (Column, DatabaseMeta, ForeignKey, Index,
@@ -18,6 +18,13 @@ SYSTEM_SCHEMAS = {
               "db_securityadmin", "db_ddladmin", "db_backupoperator",
               "db_datareader", "db_datawriter", "db_denydatareader",
               "db_denydatawriter"},
+    "postgresql": {"information_schema", "pg_catalog", "pg_toast"},
+    # Oracle: a fixed list for when the database cannot be asked (see oracle_maintained_schemas)
+    "oracle": {"sys", "system", "outln", "dbsnmp", "appqossys", "dbsfwuser", "ggsys", "gsmadmin_internal",
+               "gsmcatuser", "gsmuser", "gsmrootuser", "remote_scheduler_agent", "sys$umf", "ctxsys",
+               "mdsys", "olapsys", "ordsys", "ordplugins", "ordata", "si_informtn_schema", "xdb", "wmsys",
+               "lbacsys", "dvsys", "dvf", "audsys", "anonymous", "xs$null", "oracle_ocm", "sysbackup",
+               "sysdg", "syskm", "sysrac", "dip", "exfsys", "pdbadmin", "vecsys"},
 }
 
 # Schemas that hold this tool's own result tables. They are never scanned.
@@ -28,6 +35,16 @@ def is_excluded(schema: str, dialect: str, extra: tuple[str, ...] = ()) -> bool:
     """True if a schema should be skipped (case does not matter)."""
     skip = SYSTEM_SCHEMAS.get(dialect, set()) | TOOL_SCHEMAS | set(extra)
     return schema.lower() in {s.lower() for s in skip}
+
+
+def oracle_maintained_schemas(engine: Engine) -> tuple[str, ...]:
+    """The users Oracle itself maintains (SYS, XDB, ...). Empty if the database cannot say."""
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT username FROM all_users WHERE oracle_maintained = 'Y'"))
+            return tuple(r[0].lower() for r in rows)
+    except Exception:
+        return ()
 
 
 def _native_type(col_type, engine: Engine) -> str:
@@ -109,14 +126,20 @@ def read_portable(engine: Engine, name: str,
     insp = inspect(engine)
     dialect = engine.dialect.name
     meta = DatabaseMeta(name=name, dialect=dialect)
+    if dialect == "oracle":
+        exclude_schemas = tuple(exclude_schemas) + oracle_maintained_schemas(engine)
 
     for schema in sorted(insp.get_schema_names(), key=str.lower):
         if is_excluded(schema, dialect, exclude_schemas):
             continue
+        tables = sorted(insp.get_table_names(schema=schema), key=str.lower)
+        views = sorted(insp.get_view_names(schema=schema), key=str.lower)
+        if dialect == "oracle" and not tables and not views:
+            continue                              # an Oracle "schema" is a user; most users own nothing
         meta.schemas.append(schema)
-        for t in sorted(insp.get_table_names(schema=schema), key=str.lower):
+        for t in tables:
             meta.tables.append(_read_table(insp, engine, schema, t, "table"))
-        for v in sorted(insp.get_view_names(schema=schema), key=str.lower):
+        for v in views:
             meta.tables.append(_read_table(insp, engine, schema, v, "view"))
 
     meta.relationships = declared_relationships(meta.tables)

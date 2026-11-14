@@ -84,9 +84,10 @@ def find_candidates(meta: DatabaseMeta) -> list[Candidate]:
 
 def measure_overlap(engine: Engine, c: Candidate) -> tuple[int, int]:
     """Return (non-null values in the child column, how many exist in the parent key)."""
-    q = engine.dialect.identifier_preparer.quote_identifier
-    child = f"{q(c.child.schema)}.{q(c.child.name)}"
-    parent = f"{q(c.parent.schema)}.{q(c.parent.name)}"
+    prep = engine.dialect.identifier_preparer
+    q = prep.quote                                    # quotes only when the database needs it
+    child = f"{prep.quote_schema(c.child.schema)}.{q(c.child.name)}"
+    parent = f"{prep.quote_schema(c.parent.schema)}.{q(c.parent.name)}"
     cc, pc = q(c.child_column), q(c.parent_column)
     sql = (f"SELECT COUNT(*) AS n_values, COUNT(p.{pc}) AS n_found "
            f"FROM {child} c LEFT JOIN {parent} p ON p.{pc} = c.{cc} "

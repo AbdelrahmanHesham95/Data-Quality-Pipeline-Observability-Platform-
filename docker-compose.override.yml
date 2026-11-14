@@ -1,10 +1,45 @@
 # Docker Compose reads this file automatically, next to docker-compose.yml.
-# It only ADDS things to the app container, so docker-compose.yml stays as it is:
-#   - the web page's port 8501
-#   - the jobs/ folder, so saved jobs are real files in your project (and can go into Git)
+# It only ADDS things, so docker-compose.yml stays as it is:
+#   - the Oracle Free test database (Phase 7)
+#   - the web page's port 8501, and the jobs/ folder (Phases 5 and 6)
+#   - the settings the app container needs to reach PostgreSQL and Oracle (Phase 7)
 services:
+  oracle:
+    image: gvenzl/oracle-free:23-slim-faststart
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD}
+    volumes:
+      - oracledata:/opt/oracle/oradata
+    ports:
+      - "1521:1521"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
   app:
     ports:
       - "8501:8501"
     volumes:
       - ./jobs:/app/jobs
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_DB: bankdemo
+      PG_READER_USER: dq_reader
+      PG_READER_PASSWORD: ${PG_READER_PASSWORD}
+      PG_WRITER_USER: dq_writer
+      PG_WRITER_PASSWORD: ${PG_WRITER_PASSWORD}
+      ORACLE_HOST: oracle
+      ORACLE_PORT: "1521"
+      ORACLE_SERVICE: FREEPDB1
+      ORACLE_ADMIN_PASSWORD: ${ORACLE_PASSWORD}
+      ORACLE_READER_USER: dq_reader
+      ORACLE_READER_PASSWORD: ${ORACLE_READER_PASSWORD}
+      ORACLE_WRITER_USER: dq
+      ORACLE_WRITER_PASSWORD: ${ORACLE_WRITER_PASSWORD}
+
+volumes:
+  oracledata:

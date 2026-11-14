@@ -16,14 +16,30 @@ from src.inspector.model import ColumnProfile, DatabaseMeta, Table
 # Column families we can safely ask MIN/MAX/DISTINCT of.
 COMPARABLE = {"string", "integer", "decimal", "date", "timestamp", "time"}
 DISTINCT_ONLY = {"boolean"}            # DISTINCT works, MIN/MAX does not (SQL Server bit)
+NO_STATISTICS = {"clob", "nclob", "long", "blob", "bfile", "xmltype", "xml", "json", "jsonb"}   # cannot be counted as distinct
+NO_MIN_MAX = {"uuid"}                  # DISTINCT works, MIN/MAX does not (PostgreSQL)
 TOP_MAX_DISTINCT = 50                  # list top values only for columns this small
 CHUNK = 20                             # columns per query
 
 
+def _base_type(native_type: str) -> str:
+    return (native_type or "").lower().split("(")[0].strip()
+
+
+def _kind(column) -> str:
+    """What can be asked of this column: 'all' (distinct, min, max), 'distinct' or 'none'."""
+    base = _base_type(column.native_type)
+    if base in NO_STATISTICS or column.generic_type not in COMPARABLE | DISTINCT_ONLY:
+        return "none"
+    if column.generic_type in DISTINCT_ONLY or base in NO_MIN_MAX:
+        return "distinct"
+    return "all"
+
+
 def _source(engine: Engine, table: Table, sample_rows: int | None) -> str:
     """The FROM part: the whole table, or its first N rows."""
-    q = engine.dialect.identifier_preparer.quote_identifier
-    full = f"{q(table.schema)}.{q(table.name)}"
+    prep = engine.dialect.identifier_preparer
+    full = f"{prep.quote_schema(table.schema)}.{prep.quote(table.name)}"
     if not sample_rows:
         return f"{full} t"
     n = int(sample_rows)
@@ -38,7 +54,7 @@ def _source(engine: Engine, table: Table, sample_rows: int | None) -> str:
 def profile_table(engine: Engine, table: Table, top_n: int = 5,
                   sample_rows: int | None = None) -> None:
     """Fill in Column.profile for every column of one table."""
-    q = engine.dialect.identifier_preparer.quote_identifier
+    q = engine.dialect.identifier_preparer.quote       # quotes only when the database needs it (Oracle: lower case = no quotes)
     source = _source(engine, table, sample_rows)
     columns = list(table.columns)
 
@@ -49,9 +65,10 @@ def profile_table(engine: Engine, table: Table, top_n: int = 5,
             for i, c in enumerate(chunk):
                 col = f"t.{q(c.name)}"
                 parts.append(f"COUNT({col}) AS nn_{i}")
-                if c.generic_type in COMPARABLE | DISTINCT_ONLY:
+                kind = _kind(c)
+                if kind != "none":
                     parts.append(f"COUNT(DISTINCT {col}) AS d_{i}")
-                if c.generic_type in COMPARABLE:
+                if kind == "all":
                     parts.append(f"MIN({col}) AS mn_{i}")
                     parts.append(f"MAX({col}) AS mx_{i}")
             row = conn.execute(text(f"SELECT {', '.join(parts)} FROM {source}")).one()._mapping

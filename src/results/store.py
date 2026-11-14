@@ -55,6 +55,10 @@ class ResultStore:
     def create(self) -> None:
         """Create the schema (if allowed) and the two tables (if missing)."""
         if self.schema and not inspect(self.engine).has_schema(self.schema):
+            if self.engine.dialect.name == "oracle":
+                raise RuntimeError(
+                    f"the Oracle user '{self.schema}' does not exist. In Oracle a schema is a user, and the "
+                    f"tool's login may not create users: ask the administrator to create it (or save elsewhere)")
             try:
                 with self.engine.begin() as conn:
                     conn.execute(text(f'CREATE SCHEMA "{self.schema}"'

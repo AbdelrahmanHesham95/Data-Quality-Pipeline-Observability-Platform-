@@ -8,13 +8,14 @@ from sqlalchemy.engine import Engine
 from src.inspector.generic_types import apply_generic_types
 from src.inspector.model import DatabaseMeta
 from src.inspector.mssql_extras import read_mssql_extras
+from src.inspector.oracle_extras import read_oracle_extras
+from src.inspector.postgres_extras import read_postgres_extras
 from src.inspector.portable import read_portable
 from src.inspector.profile import profile_database
 from src.inspector.relationships import infer_relationships
 
 # Database-specific readers, keyed by SQLAlchemy dialect name.
-# PostgreSQL and Oracle readers are added in Phase 7.
-EXTRAS = {"mssql": read_mssql_extras}
+EXTRAS = {"mssql": read_mssql_extras, "postgresql": read_postgres_extras, "oracle": read_oracle_extras}
 
 
 def scan(engine: Engine, name: str,

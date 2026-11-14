@@ -5,8 +5,8 @@ import streamlit as st
 
 from src.inspector.scan import scan
 from src.ui import state
-from src.ui.connection import (LATER, SUPPORTED, ConnectionSettings, build_engine, environment_available,
-                               friendly_error, settings_from_environment, test_connection)
+from src.ui.connection import (DATABASE_LABEL, DEFAULT_PORT, KINDS, ConnectionSettings, build_engine,
+                               environment_available, friendly_error, settings_from_environment, test_connection)
 from src.ui.logic import columns_overview, tables_overview
 
 
@@ -15,40 +15,40 @@ def render() -> None:
     st.write("Tell the tool which database to look at. It only **reads** your data, "
              "so use a login that can read but not change anything.")
 
-    choice = st.selectbox("Database type", [*SUPPORTED, *(f"{n} (coming in Phase 7)" for n in LATER)])
-    if choice not in SUPPORTED:
-        st.info("The PostgreSQL and Oracle readers are built in Phase 7. Everything after the scan "
-                "already works the same way for them.")
-        return
+    choice = st.selectbox("Database type", list(KINDS))
+    kind = KINDS[choice]
 
     demo = False
-    if environment_available():
-        demo = st.checkbox("Use this project's demo settings (BankDemo, read-only login)",
+    if environment_available(kind):
+        demo = st.checkbox("Use this project's demo settings (BankDemo, read-only login)", key=f"demo_{kind}",
                            help="The passwords stay inside the container; they never reach the browser.")
     if demo:
-        settings = settings_from_environment()
+        settings = settings_from_environment(kind=kind)
         try:
-            writer = settings_from_environment(writer=True)
+            writer = settings_from_environment(writer=True, kind=kind)
         except ValueError:                       # the write login is optional
             writer = None
         st.caption(f"Using {settings.label}." + (" Results can be saved inside this database "
                    "through the demo write login (dq schema only)." if writer else ""))
     else:
         left, right = st.columns(2)
-        host = left.text_input("Server (host)", value="", placeholder="for example mssql or 10.0.0.5")
-        port = right.number_input("Port", min_value=1, max_value=65535, value=1433)
-        database = left.text_input("Database name")
-        user = right.text_input("User name (read-only login)")
-        password = left.text_input("Password", type="password")
-        trust = right.checkbox("Trust the server certificate", value=True,
-                               help="Needed for lab servers with a self-made certificate.")
-        settings = ConnectionSettings(host, int(port), database, user, password, trust)
+        host = left.text_input("Server (host)", value="", placeholder="for example mssql or 10.0.0.5", key=f"host_{kind}")
+        port = right.number_input("Port", min_value=1, max_value=65535, value=DEFAULT_PORT[kind], key=f"port_{kind}")
+        database = left.text_input(DATABASE_LABEL[kind], key=f"database_{kind}")
+        user = right.text_input("User name (read-only login)", key=f"user_{kind}")
+        password = left.text_input("Password", type="password", key=f"password_{kind}")
+        trust = True
+        if kind == "mssql":
+            trust = right.checkbox("Trust the server certificate", value=True,
+                                   help="Needed for lab servers with a self-made certificate.")
+        settings = ConnectionSettings(host, int(port), database, user, password, trust, kind)
         with st.expander("Optional: a login that may save results inside this database"):
             st.caption("Leave empty if you will save results somewhere else. This login only needs "
-                       "permission to create and fill tables in a schema called dq.")
-            w_user = st.text_input("Results login: user name")
-            w_pass = st.text_input("Results login: password", type="password")
-        writer = (ConnectionSettings(host, int(port), database, w_user, w_pass, trust)
+                       "permission to create and fill tables in a schema called dq "
+                       "(on Oracle: a user called DQ).")
+            w_user = st.text_input("Results login: user name", key=f"w_user_{kind}")
+            w_pass = st.text_input("Results login: password", type="password", key=f"w_pass_{kind}")
+        writer = (ConnectionSettings(host, int(port), database, w_user, w_pass, trust, kind)
                   if w_user and w_pass else None)
 
     with st.expander("Scan options", expanded=False):
@@ -56,7 +56,7 @@ def render() -> None:
                               help="Reads data. Needed for the best suggestions.")
         rows = st.number_input("Profile only the first N rows of each table (0 = every row)",
                                min_value=0, value=100_000, step=10_000,
-                               help="Keeps big tables fast. Random sampling arrives in Phase 7.")
+                               help="Keeps big tables fast. It reads the first N rows; it is not a random sample.")
 
     if st.button("Connect and scan", type="primary"):
         _connect(settings, writer, profile, int(rows))

@@ -79,8 +79,17 @@ check("both password boxes hide what is typed",
 at = press(at, "Connect and scan")
 check("an empty form is refused with a plain message", "Please fix" in texts(at) and "the server name" in texts(at))
 check("an empty form does not store a scan", "meta" not in at.session_state or at.session_state["meta"] is None)
-at.selectbox[0].select("PostgreSQL (coming in Phase 7)").run()
-check("PostgreSQL and Oracle say they come in Phase 7", "Phase 7" in texts(at) and not at.button)
+for choice, port, name_box in (("PostgreSQL", 5432, "Database name"),
+                               ("Oracle", 1521, "Service name (FREEPDB1 for Oracle Free)"),
+                               ("SQL Server", 1433, "Database name")):
+    at.selectbox[0].select(choice).run()
+    check(f"{choice}: the form shows port {port} and the box '{name_box}'",
+          no_crash(at) and at.number_input[0].value == port and name_box in {t.label for t in at.text_input})
+    check(f"{choice}: the certificate box is shown for SQL Server only",
+          ("Trust the server certificate" in {c.label for c in at.checkbox}) == (choice == "SQL Server"))
+at.selectbox[0].select("Oracle").run()
+at = press(at, "Connect and scan")
+check("Oracle: an empty form is refused and asks for the service name", "the service name is empty" in texts(at))
 
 at = fresh("connect", **connected)
 check("page 1 shows a finished scan", no_crash(at) and len(at.metric) == 4 and "reader@minibank" in texts(at))

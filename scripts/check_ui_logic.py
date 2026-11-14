@@ -14,7 +14,7 @@ from src.checks.sample_db import make_minibank
 from src.checks.suggest import suggest_checks
 from src.inspector.scan import scan
 from src.results.masking import MaskPolicy
-from src.ui.connection import (ConnectionSettings, build_engine, environment_available, friendly_error,
+from src.ui.connection import (KINDS, ConnectionSettings, build_engine, environment_available, friendly_error,
                                settings_from_environment, test_connection)
 from src.ui.logic import (BUILDER, CHECK_LABELS, apply_threshold, build_manual_check, checks_yaml,
                           columns_overview, make_id, masked_sample, parse_bound, parse_list, results_rows,
@@ -47,8 +47,27 @@ try:
 except ValueError:
     refused = True
 check("an incomplete form is refused before any connection is tried", refused)
-check("only SQL Server for now",
-      any("only SQL Server" in p for p in ConnectionSettings("h", 1, "d", "u", "p", kind="oracle").problems()))
+check("an unknown database type is refused",
+      any("unknown database type" in p for p in ConnectionSettings("h", 1, "d", "u", "p", kind="db2").problems()))
+check("three database types are offered", list(KINDS.values()) == ["mssql", "postgresql", "oracle"])
+pg = ConnectionSettings("pg", 5432, "bankdemo", "dq_reader", "p@ss!word#1", kind="postgresql")
+check("PostgreSQL: the URL has the right driver, port and database, and keeps the password safely",
+      pg.problems() == [] and pg.url().drivername == "postgresql+psycopg2" and pg.url().port == 5432
+      and pg.url().database == "bankdemo" and pg.url().password == "p@ss!word#1")
+ora = ConnectionSettings("oracle", 1521, "FREEPDB1", "dq_reader", "p@ss!word#1", kind="oracle")
+check("Oracle: the database box is the service name, passed as service_name (no database in the URL)",
+      ora.problems() == [] and ora.url().drivername == "oracle+oracledb"
+      and ora.url().query["service_name"] == "FREEPDB1" and ora.url().database is None)
+check("Oracle: an empty service name is called by its name",
+      any("service name" in p for p in ConnectionSettings("h", 1, "", "u", "p", kind="oracle").problems()))
+check("no label or repr shows a password, whatever the database", all("p@ss" not in x.label + repr(x) for x in (pg, ora)))
+engines_ok = []
+for each in (pg, ora):
+    try:                               # needs the driver of that database (installed in the app container)
+        engines_ok.append(build_engine(each).dialect.name == each.kind)
+    except ImportError:
+        engines_ok.append(True)
+check("a complete form builds an engine for PostgreSQL and for Oracle", all(engines_ok))
 
 for text, expect in [("Login failed for user 'x'. (18456)", "user name or password"),
                      ("Cannot open database \"x\" requested by the login", "may not open that database"),
@@ -88,6 +107,42 @@ for k, v in saved.items():
     os.environ.pop(k, None)
     if v is not None:
         os.environ[k] = v
+
+for message, expect in [('FATAL:  password authentication failed for user "dq_reader"', "user name or password"),
+                        ("ORA-01017: invalid username/password; logon denied", "user name or password"),
+                        ("ORA-28000: the account is locked", "locked"),
+                        ('DPY-6001: cannot connect to database. Service "X" is not registered with the listener', "service name"),
+                        ('FATAL:  database "nope" does not exist', "may not open that database"),
+                        ('could not translate host name "nohost" to address: Name or service not known', "Cannot reach"),
+                        ("DPY-6005: cannot connect to database. Connection refused", "Cannot reach")]:
+    check(f"error '{message[:28]}...' is explained in plain words", expect in friendly_error(Exception(message)))
+
+other = ("PG_HOST", "PG_DB", "PG_PORT", "PG_READER_USER", "PG_READER_PASSWORD", "PG_WRITER_USER", "PG_WRITER_PASSWORD",
+         "ORACLE_HOST", "ORACLE_SERVICE", "ORACLE_PORT", "ORACLE_READER_USER", "ORACLE_READER_PASSWORD",
+         "ORACLE_WRITER_USER", "ORACLE_WRITER_PASSWORD")
+saved = {k: os.environ.pop(k, None) for k in other}
+check("no PostgreSQL or Oracle demo settings: not available",
+      not environment_available("postgresql") and not environment_available("oracle"))
+try:
+    settings_from_environment(kind="oracle")
+    raised = False
+except ValueError as exc:
+    raised = "ORACLE_HOST" in str(exc) and "ORACLE_SERVICE" in str(exc)
+check("missing Oracle demo settings are named", raised)
+os.environ.update(PG_HOST="pg", PG_DB="bankdemo", PG_READER_USER="dq_reader", PG_READER_PASSWORD="r2",
+                  PG_WRITER_USER="dq_writer", PG_WRITER_PASSWORD="w2",
+                  ORACLE_HOST="ora", ORACLE_SERVICE="FREEPDB1", ORACLE_READER_USER="dq_reader",
+                  ORACLE_READER_PASSWORD="r3", ORACLE_WRITER_USER="dq", ORACLE_WRITER_PASSWORD="w3")
+pg_demo, pg_w = settings_from_environment(kind="postgresql"), settings_from_environment(writer=True, kind="postgresql")
+ora_demo, ora_w = settings_from_environment(kind="oracle"), settings_from_environment(writer=True, kind="oracle")
+check("PostgreSQL demo settings: database bankdemo, port 5432, the dq_writer login",
+      environment_available("postgresql") and (pg_demo.database, pg_demo.port, pg_w.user, pg_demo.kind) == ("bankdemo", 5432, "dq_writer", "postgresql"))
+check("Oracle demo settings: service FREEPDB1, port 1521, the DQ writer user",
+      environment_available("oracle") and (ora_demo.database, ora_demo.port, ora_w.user, ora_demo.kind) == ("FREEPDB1", 1521, "dq", "oracle"))
+for k in other:
+    os.environ.pop(k, None)
+    if saved[k] is not None:
+        os.environ[k] = saved[k]
 
 # ---- 2. showing the scan
 engine = make_minibank()

@@ -151,7 +151,7 @@ def build_queries(check: CheckDef, key_columns: list[str] | tuple[str, ...] = ()
         c = cols[0]
         ref_schema, ref_name = split_name(p["ref_table"])
         parent = table(ref_name, column(p["ref_column"]), schema=ref_schema)
-        found = exists(select(literal(1)).select_from(parent)
+        found = exists(select(literal_column("1")).select_from(parent)
                        .where(parent.c[p["ref_column"]] == c))
         failing = and_(c.is_not(None), not_(found))
 
