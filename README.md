@@ -44,7 +44,7 @@ Stop the web page with Ctrl+C. Stop everything with `docker compose stop`; `dock
 
 ## Use the web page
 
-The sidebar has six pages. Work through them in order the first time.
+The sidebar has seven pages. Work through them in order the first time.
 
 1. **Connect and scan.** Choose the database type. Tick "Use this project's demo settings" to use BankDemo, or type
    the host, port, database (for Oracle: the service name), user and password of your own database. The scan lists
@@ -54,6 +54,8 @@ The sidebar has six pages. Work through them in order the first time.
 4. **Save and history.** Saves the run where you choose, and downloads the bad rows as Excel or CSV.
 5. **Jobs.** Saves a set of checks as a file in `jobs/` and runs it by hand.
 6. **Analytics.** A quality score from 0 to 100 for every table, worked out from a saved run.
+7. **Dashboard.** The score of every table, the checks that keep failing and how they move from week to week, read from
+   the runs you saved. For a first look, fill it with a demo history: `python -m scripts.seed_demo_history`.
 
 ## What is where
 
@@ -63,7 +65,7 @@ The sidebar has six pages. Work through them in order the first time.
 | `src/inspector` | The scanner: tables, columns, keys, relationships, profile, and each database's own catalog readers |
 | `src/checks` | The check templates, the SQL generator and the runner |
 | `src/results` | The results store, masking, and the Excel and CSV exports |
-| `src/jobs`, `src/analytics` | Saved jobs and the quality score |
+| `src/jobs`, `src/analytics` | Saved jobs, the quality score, and the history behind the dashboard |
 | `src/lab` | BankDemo written once, so the same lab exists on every database |
 | `src/ui` | The web page |
 | `scripts` | Seed scripts, command-line tools and every self-test |
@@ -80,6 +82,7 @@ docker compose exec app python -m scripts.make_job bankdemo_daily src/checks/pac
 docker compose exec app python -m scripts.run_job --list             # the saved jobs and whether each is valid
 docker compose exec app python -m scripts.run_job bankdemo_daily     # run one job (exit code 0 pass, 1 fail, 2 could not run)
 docker compose exec app python -m scripts.check_databases            # the same checks on all three databases, compared
+docker compose exec app python -m scripts.seed_demo_history          # eight weekly demo runs, so the dashboard has a trend
 ```
 
 The command-line tools of the early phases use the SQL Server lab. The web page and `check_databases` work with all
@@ -102,5 +105,5 @@ A new type needs four things: a connector in `src/connectors`, a catalog reader 
 
 ## Not in this version
 
-Scheduling with Airflow, alerts and dashboards are planned for a later version. Airflow runs, but no job is
-scheduled in it yet. The tool profiles the first N rows of a table, not a random sample.
+Scheduling with Airflow and alert emails are planned for a later version. Airflow runs, but no job is
+scheduled in it yet. The dashboard is page 7 of this tool; a Grafana dashboard is not part of this version. The tool profiles the first N rows of a table, not a random sample.

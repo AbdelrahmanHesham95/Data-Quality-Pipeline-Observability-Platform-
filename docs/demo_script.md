@@ -1,4 +1,4 @@
-# Demo script (about ten minutes)
+# Demo script (about twelve minutes)
 
 For showing the tool to a colleague. Use SQL Server first, then repeat steps 1 and 3 on PostgreSQL or Oracle to
 show that the answers are the same. Start the web page with `docker compose exec app bash scripts/run_ui.sh`
@@ -37,7 +37,14 @@ to a separate schema called `dq`, through a second login that cannot touch the d
 Open **5. Jobs**, save the checks as a job and run it now. Open **6. Analytics**: every table has a score from 0 to 100,
 and the worst table comes first. Say: a failed `error` check counts three times as much as a failed `info` check.
 
-## 7. The same on another database (1 minute)
+## 7. The dashboard (2 minutes)
+
+Before the demo, run `docker compose exec app python -m scripts.seed_demo_history` once. Open **7. Dashboard** and choose the job
+`bankdemo_demo_history`. Say: the newest run is the real one (15 failed checks, 444 failing rows); the seven weeks before it
+are made up for the demo, which is why the job has a name of its own. Point at the chart of failing rows going down, at the
+tables with their scores, and at the list of checks at the bottom: it says which ones are fixed, better or still the same.
+
+## 8. The same on another database (1 minute)
 
 Go back to page 1, choose **PostgreSQL** (or **Oracle**), tick the demo settings and scan. Run the same checks.
 The failing counts are identical. In a terminal, show the proof:

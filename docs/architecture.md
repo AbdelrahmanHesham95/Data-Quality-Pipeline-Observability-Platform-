@@ -23,6 +23,7 @@ flowchart LR
     RUN["Check runner"]
     MASK["Masking of sensitive values"]
     SCORE["Quality score per table"]
+    DASH["Dashboard numbers: the history of saved runs"]
   end
 
   subgraph Saved["Where results are saved"]
@@ -52,6 +53,9 @@ flowchart LR
   CHK --> SCORE
   OPS --> SCORE
   SCORE --> UI
+  CHK --> DASH
+  OPS --> DASH
+  DASH --> UI
 ```
 
 ## How a run flows
@@ -68,6 +72,8 @@ flowchart LR
 6. **Save.** The results store writes the run to the places you chose, after masking sensitive columns. The writer
    login can create tables only in `dq` (on Oracle, the user `DQ`).
 7. **Score.** Analytics reads a saved run and scores each table by the weight of the checks that passed.
+8. **Watch.** The dashboard (page 7) reads the saved runs of one job with `src/analytics/history.py` and shows the score,
+   the failing checks and how both move over time. It never runs a check itself.
 
 ## What differs between the three databases
 
