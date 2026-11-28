@@ -1,4 +1,4 @@
-# Demo script (about twelve minutes)
+# Demo script (about fifteen minutes)
 
 For showing the tool to a colleague. Use SQL Server first, then repeat steps 1 and 3 on PostgreSQL or Oracle to
 show that the answers are the same. Start the web page with `docker compose exec app bash scripts/run_ui.sh`
@@ -44,7 +44,16 @@ Before the demo, run `docker compose exec app python -m scripts.seed_demo_histor
 are made up for the demo, which is why the job has a name of its own. Point at the chart of failing rows going down, at the
 tables with their scores, and at the list of checks at the bottom: it says which ones are fixed, better or still the same.
 
-## 8. The same on another database (1 minute)
+## 8. Move the clean rows (3 minutes)
+
+Run `docker compose exec app python -m scripts.create_warehouse` once. On **2. Choose checks** keep the suggestions, open
+**8. Warehouse**, choose the local warehouse, press **Connect**, then **Preview what would move**. Say: the rows that break
+a check stay out; the numbers are in the table, and a transaction of a rejected account is rejected with it. Press **Move
+the clean rows**: the page then runs the same checks on the warehouse and shows 0 failing rows. Show the three schemas
+`clean`, `reject` (with the reason of each row) and `dq_load`. For the cloud, say that the same page connects to Azure SQL
+Database once its settings are in `.env`, and that sensitive columns can be written as fingerprints.
+
+## 9. The same on another database (1 minute)
 
 Go back to page 1, choose **PostgreSQL** (or **Oracle**), tick the demo settings and scan. Run the same checks.
 The failing counts are identical. In a terminal, show the proof:

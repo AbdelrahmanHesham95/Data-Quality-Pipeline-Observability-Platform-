@@ -3,6 +3,7 @@
 #   - the Oracle Free test database (Phase 7)
 #   - the web page's port 8501, and the jobs/ folder (Phases 5 and 6)
 #   - the settings the app container needs to reach PostgreSQL and Oracle (Phase 7)
+#   - the settings of the warehouses: the local one and Azure SQL Database (Phase 9)
 services:
   oracle:
     image: gvenzl/oracle-free:23-slim-faststart
@@ -40,6 +41,15 @@ services:
       ORACLE_READER_PASSWORD: ${ORACLE_READER_PASSWORD}
       ORACLE_WRITER_USER: dq
       ORACLE_WRITER_PASSWORD: ${ORACLE_WRITER_PASSWORD}
+      DWH_HOST: postgres
+      DWH_PORT: "5432"
+      DWH_DB: dwh
+      DWH_USER: dwh_loader
+      DWH_PASSWORD: ${DWH_LOADER_PASSWORD}
+      AZURE_SQL_HOST: ${AZURE_SQL_HOST:-}
+      AZURE_SQL_DB: ${AZURE_SQL_DB:-}
+      AZURE_SQL_USER: ${AZURE_SQL_USER:-}
+      AZURE_SQL_PASSWORD: ${AZURE_SQL_PASSWORD:-}
 
 volumes:
   oracledata:

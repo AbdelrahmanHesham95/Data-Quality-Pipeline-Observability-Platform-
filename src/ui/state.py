@@ -14,12 +14,16 @@ down here once so a typo cannot silently create a second variable.
     results        the CheckResult list of the last run
     ran_checks     the checks that produced those results
     run_info       the RunInfo of the last run
+    wh_target      the warehouse that is connected (page 8); it stays when the source changes
+    wh_plan        the preview of a move: what is clean and what is rejected
+    wh_result      the result of the last move, with the proof checks on the warehouse
 """
 from __future__ import annotations
 
 import streamlit as st
 
-WORK_KEYS = ("suggestions", "ticked", "manual", "results", "ran_checks", "run_info", "excel", "ticks_version")
+WORK_KEYS = ("suggestions", "ticked", "manual", "results", "ran_checks", "run_info", "excel", "ticks_version",
+             "wh_plan", "wh_result")
 
 
 def get(key: str, default=None):

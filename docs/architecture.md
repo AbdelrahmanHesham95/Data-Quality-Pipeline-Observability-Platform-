@@ -24,6 +24,12 @@ flowchart LR
     MASK["Masking of sensitive values"]
     SCORE["Quality score per table"]
     DASH["Dashboard numbers: the history of saved runs"]
+    WH["Warehouse loader: clean rows, reject rows, proof"]
+  end
+
+  subgraph Warehouses["Warehouses (write login)"]
+    LDWH[("Local warehouse: PostgreSQL dwh")]
+    AZ[("Azure SQL Database")]
   end
 
   subgraph Saved["Where results are saved"]
@@ -56,6 +62,13 @@ flowchart LR
   CHK --> DASH
   OPS --> DASH
   DASH --> UI
+  SUG --> WH
+  MS --> WH
+  PG --> WH
+  OR --> WH
+  WH --> LDWH
+  WH --> AZ
+  UI --> WH
 ```
 
 ## How a run flows
@@ -74,6 +87,10 @@ flowchart LR
 7. **Score.** Analytics reads a saved run and scores each table by the weight of the checks that passed.
 8. **Watch.** The dashboard (page 7) reads the saved runs of one job with `src/analytics/history.py` and shows the score,
    the failing checks and how both move over time. It never runs a check itself.
+9. **Move.** The warehouse loader (`src/warehouse`, page 8) asks the selected row-level checks which rows are bad, then
+   streams every table once: bad rows (and the rows of their rejected parents) go to a reject table, the others to the
+   clean table of the warehouse, in one transaction per table. A count in the warehouse verifies the table, and the same
+   checks run on the warehouse prove it is clean. The source is only ever read.
 
 ## What differs between the three databases
 

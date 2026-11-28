@@ -44,7 +44,7 @@ Stop the web page with Ctrl+C. Stop everything with `docker compose stop`; `dock
 
 ## Use the web page
 
-The sidebar has seven pages. Work through them in order the first time.
+The sidebar has eight pages. Work through them in order the first time.
 
 1. **Connect and scan.** Choose the database type. Tick "Use this project's demo settings" to use BankDemo, or type
    the host, port, database (for Oracle: the service name), user and password of your own database. The scan lists
@@ -56,6 +56,8 @@ The sidebar has seven pages. Work through them in order the first time.
 6. **Analytics.** A quality score from 0 to 100 for every table, worked out from a saved run.
 7. **Dashboard.** The score of every table, the checks that keep failing and how they move from week to week, read from
    the runs you saved. For a first look, fill it with a demo history: `python -m scripts.seed_demo_history`.
+8. **Warehouse.** Moves the rows that passed the checks into a warehouse, a local PostgreSQL database or Azure SQL
+   Database in the cloud, and keeps the rows that failed apart. You see a preview first.
 
 ## What is where
 
@@ -66,6 +68,7 @@ The sidebar has seven pages. Work through them in order the first time.
 | `src/checks` | The check templates, the SQL generator and the runner |
 | `src/results` | The results store, masking, and the Excel and CSV exports |
 | `src/jobs`, `src/analytics` | Saved jobs, the quality score, and the history behind the dashboard |
+| `src/warehouse` | Moving the clean rows into a warehouse: the targets (local, Azure SQL) and the loader |
 | `src/lab` | BankDemo written once, so the same lab exists on every database |
 | `src/ui` | The web page |
 | `scripts` | Seed scripts, command-line tools and every self-test |
@@ -83,6 +86,9 @@ docker compose exec app python -m scripts.run_job --list             # the saved
 docker compose exec app python -m scripts.run_job bankdemo_daily     # run one job (exit code 0 pass, 1 fail, 2 could not run)
 docker compose exec app python -m scripts.check_databases            # the same checks on all three databases, compared
 docker compose exec app python -m scripts.seed_demo_history          # eight weekly demo runs, so the dashboard has a trend
+docker compose exec app python -m scripts.create_warehouse           # once: the local warehouse database (dwh)
+docker compose exec app python -m scripts.load_warehouse --dry-run   # what would move into the warehouse, nothing written
+docker compose exec app python -m scripts.load_warehouse             # move the clean rows of BankDemo into the local warehouse
 ```
 
 The command-line tools of the early phases use the SQL Server lab. The web page and `check_databases` work with all
@@ -96,6 +102,33 @@ and ends with `N of N passed`. The ones that need the real databases are `check_
 and the checkpoints. `checkpoint7` runs the final proof: the same 17 checks give the same answers on SQL Server,
 PostgreSQL and Oracle, and the web page connects to each of them. On your computer, without Docker,
 `python3 scripts/check_project_docs.py` checks that this README and the docs match the project.
+
+## Moving clean data to a warehouse
+
+Page 8 (and `scripts/load_warehouse.py`) moves the rows that passed the checks into a warehouse and keeps the rest apart.
+
+- A row that breaks a row-level check you selected (not null, unique, pattern, allowed values, forbidden values, range,
+  reference or column compare) is **rejected**. It goes to a reject table, with the names of the checks it broke.
+  Every other row is **clean** and goes to the warehouse. Checks about a whole table (row count, column type, custom SQL)
+  cannot say which row is bad, so they reject nothing.
+- A row whose parent row was rejected is rejected too: a bad account takes its transactions with it, so the warehouse
+  never holds a row that points at nothing.
+- Nothing is written before you have seen the preview. Afterwards the same checks run on the warehouse and must find
+  0 failing rows.
+- In the warehouse you find three schemas: `clean` (the good rows, one table per source table, for example
+  `clean.core_account`), `reject` (the bad rows, with a `reject_reason` column) and `dq_load` (a log with one line per
+  table and load). A table needs a primary key to be split. You can replace the tables each time, or add only the rows
+  that are not there yet.
+
+Two warehouses are ready to use. The **local warehouse** is the database `dwh` in the tool's PostgreSQL:
+`python -m scripts.create_warehouse` creates it and `python -m scripts.ping_warehouse local` tests it.
+**Azure SQL Database** is the cloud option: put `AZURE_SQL_HOST`, `AZURE_SQL_DB`, `AZURE_SQL_USER` and
+`AZURE_SQL_PASSWORD` in `.env`, run `docker compose up -d app`, and test with `python -m scripts.ping_warehouse azure`.
+Azure accepts connections only from addresses its firewall knows, so add your computer's address in the Azure portal
+first (SQL server, then Networking). On the web page you can also type the details of any SQL Server or PostgreSQL database.
+
+Rows moved to a cloud database leave your computer. Tick **Hide sensitive values** on the page (or use `--hide-sensitive`)
+to write fingerprints instead of national ids, emails and phones.
 
 ## Adding a database type
 
