@@ -1,0 +1,23 @@
+# Example transformations for BankDemo. They are applied while the data moves from staging to the target,
+# AFTER the checks, so the checks always judge the data as it really was.
+# Each change is explained in src/staging/transform.py. A mistake in this file is reported in words before anything moves.
+tables:
+  core.customer:
+    columns:
+      full_name: [trim, title]
+      email: [trim, lower, empty_to_null]
+      phone: [digits_only]
+    rename: {full_name: customer_name}
+    add:
+      source_system: BANKDEMO
+      moved_at: $now
+
+  core.account:
+    columns:
+      currency_code: [trim, upper]
+      status: [trim, upper]
+      balance: [{round: 2}]
+
+  core.transaction:
+    columns:
+      channel: [trim, upper, {default: UNKNOWN}]
