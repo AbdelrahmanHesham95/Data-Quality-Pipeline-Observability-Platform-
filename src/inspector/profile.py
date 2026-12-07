@@ -10,6 +10,7 @@ from typing import Callable
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import DBAPIError
 
 from src.inspector.model import ColumnProfile, DatabaseMeta, Table
 
@@ -51,43 +52,74 @@ def _source(engine: Engine, table: Table, sample_rows: int | None) -> str:
     return f"(SELECT * FROM {full} LIMIT {n}) t"      # postgresql, sqlite
 
 
+def _stats_sql(q, source: str, chunk: list, counts_only: bool) -> str:
+    """One SELECT that measures a group of columns (counts only when counts_only is True)."""
+    parts = ["COUNT(*) AS n_rows"]
+    for i, c in enumerate(chunk):
+        col = f"t.{q(c.name)}"
+        parts.append(f"COUNT({col}) AS nn_{i}")
+        kind = "none" if counts_only else _kind(c)
+        if kind != "none":
+            parts.append(f"COUNT(DISTINCT {col}) AS d_{i}")
+        if kind == "all":
+            parts.append(f"MIN({col}) AS mn_{i}")
+            parts.append(f"MAX({col}) AS mx_{i}")
+    return f"SELECT {', '.join(parts)} FROM {source}"
+
+
+def _measure_one(conn, q, source: str, column):
+    """Measure one column on its own. If the database refuses the distinct count or the
+    minimum (an unusual type), fall back to plain counts. Returns None if even that fails."""
+    for counts_only in (False, True):
+        try:
+            return conn.execute(text(_stats_sql(q, source, [column], counts_only))).one()._mapping
+        except DBAPIError:
+            conn.rollback()                      # PostgreSQL refuses further queries until this
+    return None
+
+
+def _store(chunk: list, row, sampled: bool) -> None:
+    """Turn one result row into a ColumnProfile for each column of the chunk."""
+    for i, c in enumerate(chunk):
+        rows = int(row["n_rows"])
+        non_null = int(row[f"nn_{i}"])
+        nulls = rows - non_null
+        distinct = row[f"d_{i}"] if f"d_{i}" in row else None
+        mn = row[f"mn_{i}"] if f"mn_{i}" in row else None
+        mx = row[f"mx_{i}"] if f"mx_{i}" in row else None
+        c.profile = ColumnProfile(
+            rows=rows, non_null=non_null, null_count=nulls,
+            null_pct=round(100.0 * nulls / rows, 2) if rows else 0.0,
+            distinct=int(distinct) if distinct is not None else None,
+            min_value=None if mn is None else str(mn),
+            max_value=None if mx is None else str(mx),
+            sampled=sampled,
+        )
+
+
 def profile_table(engine: Engine, table: Table, top_n: int = 5,
                   sample_rows: int | None = None) -> None:
-    """Fill in Column.profile for every column of one table."""
+    """Fill in Column.profile for every column of one table.
+
+    If a group of columns cannot be measured in one query, each column is tried alone, so one
+    odd column (a large-object type the scanner did not recognise) cannot stop the whole scan.
+    """
     q = engine.dialect.identifier_preparer.quote       # quotes only when the database needs it (Oracle: lower case = no quotes)
     source = _source(engine, table, sample_rows)
     columns = list(table.columns)
+    sampled = bool(sample_rows)
 
     with engine.connect() as conn:
         for start in range(0, len(columns), CHUNK):
             chunk = columns[start:start + CHUNK]
-            parts = ["COUNT(*) AS n_rows"]
-            for i, c in enumerate(chunk):
-                col = f"t.{q(c.name)}"
-                parts.append(f"COUNT({col}) AS nn_{i}")
-                kind = _kind(c)
-                if kind != "none":
-                    parts.append(f"COUNT(DISTINCT {col}) AS d_{i}")
-                if kind == "all":
-                    parts.append(f"MIN({col}) AS mn_{i}")
-                    parts.append(f"MAX({col}) AS mx_{i}")
-            row = conn.execute(text(f"SELECT {', '.join(parts)} FROM {source}")).one()._mapping
-
-            for i, c in enumerate(chunk):
-                rows = int(row["n_rows"])
-                non_null = int(row[f"nn_{i}"])
-                nulls = rows - non_null
-                distinct = row[f"d_{i}"] if f"d_{i}" in row else None
-                mn = row[f"mn_{i}"] if f"mn_{i}" in row else None
-                mx = row[f"mx_{i}"] if f"mx_{i}" in row else None
-                c.profile = ColumnProfile(
-                    rows=rows, non_null=non_null, null_count=nulls,
-                    null_pct=round(100.0 * nulls / rows, 2) if rows else 0.0,
-                    distinct=int(distinct) if distinct is not None else None,
-                    min_value=None if mn is None else str(mn),
-                    max_value=None if mx is None else str(mx),
-                    sampled=bool(sample_rows),
-                )
+            try:
+                _store(chunk, conn.execute(text(_stats_sql(q, source, chunk, False))).one()._mapping, sampled)
+            except DBAPIError:
+                conn.rollback()
+                for c in chunk:
+                    row = _measure_one(conn, q, source, c)
+                    if row is not None:
+                        _store([c], row, sampled)
 
         # most common values, only for columns with few distinct values
         for c in columns:
@@ -97,9 +129,12 @@ def profile_table(engine: Engine, table: Table, top_n: int = 5,
             col = f"t.{q(c.name)}"
             sql = (f"SELECT {col} AS v, COUNT(*) AS n FROM {source} "
                    f"WHERE {col} IS NOT NULL GROUP BY {col} ORDER BY COUNT(*) DESC")
-            result = conn.execute(text(sql))
-            p.top_values = [[str(v), int(n)] for v, n in result.fetchmany(top_n)]
-            result.close()
+            try:
+                result = conn.execute(text(sql))
+                p.top_values = [[str(v), int(n)] for v, n in result.fetchmany(top_n)]
+                result.close()
+            except DBAPIError:
+                conn.rollback()                  # no top values for this column, the rest is still fine
 
 
 def profile_database(engine: Engine, meta: DatabaseMeta, top_n: int = 5,

@@ -4,7 +4,7 @@ import streamlit as st
 st.set_page_config(page_title="Data Quality Tool", layout="wide")
 
 from src.ui import state                      # noqa: E402  (after set_page_config on purpose)
-from src.ui.pages import PAGES                 # noqa: E402
+from src.ui.pages import GUIDED, PAGES          # noqa: E402
 
 with st.sidebar:
     st.header("Data Quality Tool")
@@ -14,5 +14,6 @@ with st.sidebar:
     if chosen is not None:
         st.caption(f"Last run: {len(chosen)} checks")
 
-pages = [st.Page(render, title=title, url_path=key) for key, (title, render) in PAGES.items()]
-st.navigation(pages).run()
+guided = [st.Page(render, title=title, url_path=key, default=True) for key, (title, render) in GUIDED.items()]
+advanced = [st.Page(render, title=title, url_path=key) for key, (title, render) in PAGES.items()]
+st.navigation({"Guided": guided, "Advanced: one tool at a time": advanced}).run()
