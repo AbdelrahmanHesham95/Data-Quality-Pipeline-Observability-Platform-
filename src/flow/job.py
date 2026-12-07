@@ -29,6 +29,7 @@ import yaml
 
 from src.checks.definition import CheckConfigError, CheckDef, parse_checks
 from src.flow.connections import Connection, preset
+from src.flow.fixes import FixChoice
 from src.flow.selection import Selection, validate_where
 from src.results.masking import MODES
 from src.staging.mover import MoveOptions
@@ -89,6 +90,7 @@ class Job:
     selection: Selection = field(default_factory=Selection)
     checks: list[CheckDef] = field(default_factory=list)
     transforms: dict[str, TableTransform] = field(default_factory=dict)
+    fixes: list[FixChoice] = field(default_factory=list)          # one fix per failing check, made on the staging copy
     move: dict = field(default_factory=lambda: {"scope": "clean", "severities": ["error", "warning"],
                                                 "max_reject_pct": 50.0, "cascade": True, "copy_rejects": True})
 
@@ -129,6 +131,19 @@ class Job:
         for name in self.transforms:
             if name not in self.selection.picks:
                 found.append(f"transforms: {name} is not one of the selected tables")
+        found += self._fix_problems(ids)
+        return found
+
+    def _fix_problems(self, check_ids: list[str]) -> list[str]:
+        found, seen = [], set()
+        for fix in self.fixes:
+            if fix.check not in check_ids:
+                found.append(f"fixes: {fix.check} is not one of the checks")
+            if fix.check in seen:
+                found.append(f"fixes: {fix.check} has more than one fix (choose one)")
+            seen.add(fix.check)
+            if fix.option == "set_value" and fix.value in (None, ""):
+                found.append(f"fixes: {fix.check}: 'set_value' needs a value")
         return found
 
     def _selection_problems(self) -> list[str]:
@@ -151,6 +166,8 @@ class Job:
         if any(not t.empty for t in self.transforms.values()):
             from src.flow.transform_pick import transforms_yaml
             data["transforms"] = yaml.safe_load(transforms_yaml(self.transforms))["tables"]
+        if self.fixes:
+            data["fixes"] = [f.to_dict() for f in self.fixes]
         data["move"] = self.move
         header = "# A job of the guided flow. It holds no password: each connection names the setting that does.\n"
         return header + yaml.safe_dump(data, sort_keys=False, default_flow_style=None, width=120, allow_unicode=True)
@@ -182,6 +199,10 @@ class Job:
                 job.transforms = parse_transforms({"tables": data["transforms"]})
             except TransformError as exc:
                 errors.append("transforms: " + str(exc))
+        try:
+            job.fixes = [FixChoice.from_dict(f) for f in (data.get("fixes") or [])]
+        except ValueError as exc:
+            errors.append("fixes: " + str(exc))
         job.move = {**Job().move, **(data.get("move") or {})}
         if errors:
             raise JobError("; ".join(errors))

@@ -24,6 +24,7 @@ from src.flow.job import SAME, Job, resolve
 from src.results.masking import default_policy
 from src.staging.mover import move_plan_rows, move_result_rows, move_tables, plan_move, verify_move
 from src.flow.check_forms import run_flow_checks
+from src.flow.fixes import fix_and_recheck
 from src.staging.stage import stage_plan_rows, stage_result_rows, staged_tables
 
 
@@ -151,7 +152,23 @@ def run_job(job: Job, env: dict | None = None, dry_run: bool = False, say=print,
 
     s = step("5. Check the staging copy")
     checks = [c for c in job.checks if c.table in staged or not c.table]
-    results_, left_out, _ = run_flow_checks(staging, checks, staged)
+    first = run_flow_checks(staging, checks, staged)
+    results_, left_out, _ = first
+    fixes = [f for f in job.fixes if f.check in {c.id for c in checks}]
+    if fixes and any(r.status == "fail" for r in results_):
+        before = sum(r.status == "fail" for r in results_)
+        try:
+            results_, left_out, _, fix_rows = fix_and_recheck(staging, checks, staged, first, fixes,
+                                                              job.selection.narrow(meta))
+        except Exception as exc:
+            return stop(s, "the fixes could not be made: " + str(exc)[:300])
+        report.tables["fixes"] = fix_rows
+        note(s, f"{before} checks found problems; {len(fix_rows)} fixes were tried on the staging copy and the checks ran again")
+        for row in fix_rows:
+            note(s, f"fix for {row['check']}: {row['fix']}: {row['status']}, {row['rows changed']} rows changed"
+                    + (f"  ({row['note']})" if row["note"] else ""))
+        if any(row["status"] == "failed" for row in fix_rows):
+            s.ok, report.ok = False, False
     failing = [r for r in results_ if r.status == "fail"]
     report.tables["checks"] = [{"check": r.check_id, "table": r.table, "status": r.status,
                                 "failed rows": r.failed_rows, "failed %": r.failed_pct} for r in results_]

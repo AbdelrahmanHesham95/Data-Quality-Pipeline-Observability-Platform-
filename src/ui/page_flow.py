@@ -20,6 +20,7 @@ from src.checks.definition import OPERATORS
 from src.flow.catalog import catalog_rows, scan_catalog
 from src.flow.check_forms import columns_on, kind_summary, only_kinds, point_sql_at_staging, run_flow_checks, sql_tables, try_sql
 from src.flow.checkpick import apply_column_rows, column_rows, profile_staged, set_ticks, suggestions_for
+from src.flow.fixes import FixChoice, fix_and_recheck, fix_suggestions, preview_fix
 from src.flow.connections import Connection, connect, preset, preset_kind, presets
 from src.flow.copy import copy_tables, plan_copy
 from src.flow.dialects import DATABASE_LABEL, DEFAULT_PORT, KIND_LABEL, KINDS, SCHEMA_WORD, SchemaError, dba_script, \
@@ -46,23 +47,25 @@ def _flow() -> dict:
     return st.session_state.setdefault("fl", {
         "src": None, "meta": None, "sel": Selection(), "stg": None, "plans": None, "copied": None, "staged": {},
         "small": None, "suggestions": None, "ticked": {}, "manual": [], "check_run": None, "transforms": {},
-        "wh": None, "move_plan": None, "move_done": None, "version": 0})
+        "fixes": [], "fix_run": None, "wh": None, "move_plan": None, "move_done": None, "version": 0})
 
 
 def _forget_from(flow: dict, step: str) -> None:
     """Throw away what was made after a step, because the step changed."""
     if step == "source":
         st.session_state.pop("fl_schema_staging", None)
-        kept = (flow["sel"], flow["manual"], flow["transforms"]) if flow.get("job_loaded") else None   # an opened job stays
+        kept = (flow["sel"], flow["manual"], flow["transforms"], flow.get("fixes", [])) if flow.get("job_loaded") else None   # an opened job stays
         flow.update(meta=None, sel=Selection(), plans=None, copied=None, staged={}, small=None, suggestions=None,
-                    ticked={}, manual=[], check_run=None, transforms={}, move_plan=None, move_done=None)
+                    ticked={}, manual=[], check_run=None, transforms={}, fixes=[], fix_run=None, move_plan=None,
+                    move_done=None)
         if kept:
-            flow["sel"], flow["manual"], flow["transforms"] = kept
+            flow["sel"], flow["manual"], flow["transforms"], flow["fixes"] = kept
     elif step == "selection":
         flow.update(plans=None, copied=None, staged={}, small=None, suggestions=None, ticked={}, check_run=None,
-                    transforms={}, move_plan=None, move_done=None)
+                    transforms={}, fixes=[], fix_run=None, move_plan=None, move_done=None)
     elif step == "copy":
-        flow.update(small=None, suggestions=None, ticked={}, check_run=None, move_plan=None, move_done=None)
+        flow.update(small=None, suggestions=None, ticked={}, check_run=None, fix_run=None, move_plan=None,
+                    move_done=None)
     elif step == "checks":
         flow.update(move_plan=None, move_done=None)
 
@@ -220,6 +223,7 @@ def _apply_job(flow: dict, job: Job) -> None:
     flow["sel"] = job.selection
     flow["manual"] = list(job.checks)
     flow["transforms"] = dict(job.transforms)
+    flow["fixes"] = list(job.fixes)
     flow["job_loaded"] = job
     flow["version"] += 1
     for key, value in job.schemas.items():
@@ -524,8 +528,9 @@ def _step_check(flow: dict) -> None:
             bar.progress(done / total, text=f"{done} of {total}: {result.check_id}")
 
         try:
-            results, left_out, _ = run_flow_checks(stg["engine"], checks, flow["staged"], progress)
-            flow["check_run"] = {"results": results, "left_out": left_out}
+            results, left_out, ran = run_flow_checks(stg["engine"], checks, flow["staged"], progress)
+            flow["check_run"] = {"results": results, "left_out": left_out, "ran": ran}
+            flow["fix_run"] = None
             _forget_from(flow, "checks")
         except Exception as exc:
             st.error("The checks could not be run: " + _short(exc))
@@ -542,7 +547,93 @@ def _step_check(flow: dict) -> None:
         if run["left_out"]:
             with st.expander(f"{len(run['left_out'])} checks were not run on staging"):
                 st.dataframe([{"check": c_, "why": w} for c_, w in run["left_out"]], hide_index=True)
+        _fix_panel(flow, checks)
     _nav("5 Check")
+
+
+def _fix_panel(flow: dict, checks: list) -> None:
+    """Under the results of step 5: for each check that found problems, a fix to choose, looked at before it is made.
+
+    A fix changes the STAGING COPY only. The source is never written. The choices are kept in the job file, so a job
+    that runs again makes the same fixes on its new copy, and the move then takes the fixed rows."""
+    run, stg = flow["check_run"], flow["stg"]
+    engine, ran = stg["engine"], run.get("ran") or []
+    chosen = {f.check: f for f in flow.setdefault("fixes", [])}
+    if flow.get("fix_run"):
+        st.write("**Fixes made on the staging copy**")
+        st.dataframe(flow["fix_run"], hide_index=True)
+    if not any(r.status == "fail" for r in run["results"]):
+        return
+    suggestions = fix_suggestions(engine, ran, run["results"], flow["small"], flow["staged"], list(chosen.values()))
+    if not suggestions:
+        st.caption("No fix is suggested for this kind of database. Fix the rows in the source system, and copy again.")
+        return
+    with st.expander(f"Fix what failed: {len(suggestions)} checks found problems", expanded=True):
+        st.write("A fix changes **the staging copy only**; the source database is never written. Choose a fix for "
+                 "the checks you want to repair, look at how many rows each one would change, then make them and "
+                 "the checks run again. What you choose is saved in the job file.")
+        picked = []
+        for s in suggestions:
+            st.markdown(f"**{s.summary}**")
+            for note in s.notes:
+                st.caption(note)
+            options = [o for o in s.options if o.key != "review" and (o.statement or o.needs_value)]
+            if not options:
+                st.caption("No automatic fix for this check: look at the failing rows in the Fix page, or fix them in the source.")
+                continue
+            titles = {o.key: o.title for o in options}
+            before = chosen.get(s.check_id)
+            key = _init(f"fl_fix_{s.check_id}", before.option if before and before.option in titles else "")
+            option_key = st.selectbox("What to do with these rows", [""] + list(titles), key=key,
+                                      format_func=lambda k, t=titles: "Leave them as they are" if not k else t[k])
+            if not option_key:
+                continue
+            option = s.option(option_key)
+            st.caption(f"{option.explanation} Risk: {option.risk}.")
+            value = None
+            if option.needs_value:
+                start = before.value if before and before.option == option_key and before.value is not None else option.value
+                value_key = f"fl_fixvalue_{s.check_id}_{option_key}"
+                if option.choices:
+                    value = st.selectbox("Value to use", option.choices, key=_init(
+                        value_key, start if start in option.choices else option.choices[0]))
+                else:
+                    value = (st.text_input("Value to use", key=_init(value_key, "" if start is None else str(start)))
+                             .strip() or None)
+                if value is None:
+                    st.warning("Type the value to use, or leave these rows as they are.")
+                    continue
+            picked.append(FixChoice(s.check_id, option_key, value))
+        a, b = st.columns(2)
+        if a.button("Preview: how many rows would change", key="fl_fix_preview", disabled=not picked):
+            lines = []
+            for choice in picked:
+                changes, why = preview_fix(engine, ran, run["results"], choice, flow["small"], flow["staged"])
+                lines.append({"check": choice.check, "fix": choice.option,
+                              "rows it would change": "-" if changes is None else changes, "note": why})
+            st.dataframe(lines, hide_index=True)
+            st.caption("Nothing was changed: the preview is rolled back.")
+        if b.button("Make these fixes and run the checks again", type="primary", key="fl_fix_apply",
+                    disabled=not picked):
+            bar = st.progress(0.0, text="Fixing...")
+
+            def progress(done: int, total: int, result) -> None:
+                bar.progress(done / total, text=f"Checking again, {done} of {total}: {result.check_id}")
+
+            try:
+                again, left_out, ran_again, fix_rows = fix_and_recheck(
+                    engine, checks, flow["staged"], (run["results"], run["left_out"], ran), picked, flow["small"],
+                    progress)
+            except Exception as exc:
+                st.error("The fixes could not be made: " + _short(exc))
+            else:
+                made = {r["check"] for r in fix_rows if r["status"] == "fixed"}
+                again_ids = {c.check for c in picked}
+                flow["fixes"] = [f for f in flow["fixes"] if f.check not in again_ids] + [c for c in picked if c.check in made]
+                flow["check_run"] = {"results": again, "left_out": left_out, "ran": ran_again}
+                flow["fix_run"] = fix_rows
+                _forget_from(flow, "checks")
+                st.rerun()
 
 
 def _add_check(flow: dict) -> None:
@@ -708,6 +799,8 @@ def _build_job(flow: dict, options: dict) -> Job:
                        **options["schemas"]},
               selection=flow["sel"], checks=selected_checks(flow["suggestions"] or [], flow["ticked"], flow["manual"]),
               transforms={n: t for n, t in flow["transforms"].items() if not t.empty}, move=options["move"])
+    ids = {c.id for c in job.checks}
+    job.fixes = [f for f in flow.get("fixes", []) if f.check in ids]
     return job
 
 
