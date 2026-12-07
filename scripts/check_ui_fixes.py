@@ -141,7 +141,7 @@ check("the page ran nothing that changes the data (the row counts are the same a
 
 # the page is in the sidebar
 from src.ui.pages import PAGES                                                    # noqa: E402
-check("the page is the ninth in the sidebar", list(PAGES)[-1] == "fixes" and PAGES["fixes"][0] == "9. Fix suggestions")
+check("the page is the ninth in the sidebar", list(PAGES)[8] == "fixes" and PAGES["fixes"][0] == "9. Fix suggestions")
 
 failed = [label for label, ok in results if not ok]
 for label, ok in results:

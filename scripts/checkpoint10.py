@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -161,13 +162,16 @@ def run() -> bool:
                 trans = conn.begin()
                 try:
                     changed = conn.execute(text(option.statement)).rowcount
+                    if "now" in (c.params.get("min"), c.params.get("max")):
+                        time.sleep(1.1)           # a value clamped to "now" is rounded to the column (whole seconds on
+                                                  # SQL Server) and may land up to half a second ahead of the clock
                     left = failing(conn, c, k)
                     if changed != s.failed_rows or left != 0:
                         problems.append(f"{s.check_id}/{option.key}: changed {changed} (expected {s.failed_rows}), "
                                         f"{left} still fail")
                 except Exception as exc:
                     why = short(exc)
-                    if option.key in ("delete", "keep_first_delete") and any(w in why for w in FOREIGN_KEY):
+                    if option.key in ("delete", "keep_first_delete") and any(w.lower() in why.lower() for w in FOREIGN_KEY):
                         refused.append(f"{s.check_id}/{option.key}")
                     else:
                         problems.append(f"{s.check_id}/{option.key}: {why}")

@@ -1,6 +1,6 @@
 """The pages, in the order they appear in the sidebar."""
 from src.ui import (page_analytics, page_checks, page_connect, page_dashboard, page_fixes, page_jobs, page_run,
-                    page_save, page_warehouse)
+                    page_save, page_stage, page_warehouse)
 
 PAGES = {
     "connect": ("1. Connect and scan", page_connect.render),
@@ -12,4 +12,5 @@ PAGES = {
     "dashboard": ("7. Dashboard", page_dashboard.render),
     "warehouse": ("8. Warehouse", page_warehouse.render),
     "fixes": ("9. Fix suggestions", page_fixes.render),
+    "stage": ("10. Stage and move", page_stage.render),
 }
