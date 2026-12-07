@@ -21,6 +21,7 @@ from src.flow.catalog import catalog_rows, scan_catalog
 from src.flow.check_forms import columns_on, kind_summary, only_kinds, point_sql_at_staging, run_flow_checks, sql_tables, try_sql
 from src.flow.checkpick import apply_column_rows, column_rows, profile_staged, set_ticks, suggestions_for
 from src.flow.fixes import FixChoice, fix_and_recheck, fix_suggestions, preview_fix
+from src.flow.same_db import is_same_database, login_for_same_database, same_database_problems
 from src.flow.connections import Connection, connect, preset, preset_kind, presets
 from src.flow.copy import copy_tables, plan_copy
 from src.flow.dialects import DATABASE_LABEL, DEFAULT_PORT, KIND_LABEL, KINDS, SCHEMA_WORD, SchemaError, dba_script, \
@@ -71,7 +72,7 @@ def _forget_from(flow: dict, step: str) -> None:
 
 
 STICKY = re.compile(r"^fl_(src|stg|wh)_(kind|login_.*|host_.*|port_.*|db_.*|user_.*|password_.*|trust_.*|env)$"
-                    r"|^fl_schema_|^fl_(scope|severities|max_pct|cascade|rejects|wh_same|job_name)$")
+                    r"|^fl_schema_|^fl_stg_same|^fl_(scope|severities|max_pct|cascade|rejects|wh_same|job_name)$")
 
 
 def _init(key: str, value) -> str:
@@ -134,6 +135,33 @@ def _connection_form(prefix: str, available: dict, env_name: str) -> tuple[Conne
     env = st.text_input("Name of the setting that will hold the password when this is run as a job",
                         key=_init(f"fl_{prefix}_env", env_name))
     connection = Connection(kind, host, int(port), database, user, password, trust)
+    return connection, connection_spec(connection, env)
+
+
+def _same_database_form(source: dict) -> tuple[Connection | None, dict | None]:
+    """The form for staging in the source's own database: only the second login (the one that may write) is asked for."""
+    src = source["conn"]
+    st.info(f"The staging copy goes into the same database as the source ({KIND_LABEL.get(src.kind, src.kind)} on "
+            f"{src.host}:{src.port}/{src.database}), in a new schema. The source login stays read-only, so this needs a "
+            "second login that is allowed to create tables there.")
+    spec = source.get("spec") or {}
+    if spec.get("preset"):
+        try:
+            writer = preset(spec["preset"], writer=True)
+        except Exception:
+            writer = None
+        if writer is not None:
+            choice = st.selectbox("Login", [TYPE_IT, f"{writer.user} (the lab login that can write)"],
+                                  key="fl_stg_same_login")
+            if choice != TYPE_IT:
+                return writer, {"preset": spec["preset"], "writer": True}
+    left, right = st.columns(2)
+    user = left.text_input("User name of the login that can write", key="fl_stg_same_user")
+    password = right.text_input("Password", type="password", key="fl_stg_same_password",
+                                help="Kept only while this browser tab is open. It is never written to a file.")
+    env = st.text_input("Name of the setting that will hold the password when this is run as a job",
+                        key=_init("fl_stg_same_env", "DQ_STAGING_PASSWORD"))
+    connection = login_for_same_database(src, user, password)
     return connection, connection_spec(connection, env)
 
 
@@ -235,6 +263,14 @@ def _apply_job(flow: dict, job: Job) -> None:
     st.session_state["fl_cascade"] = bool(move.get("cascade", True))
     st.session_state["fl_rejects"] = bool(move.get("copy_rejects", True))
     st.session_state["fl_wh_same"] = job.warehouse == SAME
+    together = bool(job.source and job.staging and not job.source.get("preset") and not job.staging.get("preset")
+                    and all(str(job.source.get(k, "")).strip().lower() == str(job.staging.get(k, "")).strip().lower()
+                            for k in ("kind", "host", "database"))
+                    and int(job.source.get("port") or 0) == int(job.staging.get("port") or 0))
+    st.session_state["fl_stg_same"] = together
+    if together:
+        st.session_state["fl_stg_same_user"] = job.staging.get("user", "")
+        st.session_state["fl_stg_same_env"] = job.staging.get("password_env", "")
 
 
 # ---- 2. scan ---------------------------------------------------------------------------------------------
@@ -385,7 +421,15 @@ def _step_stage(flow: dict) -> None:
     st.write("Staging is the first stop: an exact copy of what you picked, nothing rejected, nothing changed (except the "
              "columns you chose to hide). It can be any of the four databases. The checks run on this copy, so the "
              "source is not asked again.")
-    connection, spec = _connection_form("stg", presets(for_target=True), "DQ_STAGING_PASSWORD")
+    same = st.radio("Where does the staging copy go?", [False, True], key=_init("fl_stg_same", False), horizontal=True,
+                    format_func=lambda v: "The same database as the source (a new schema)" if v else "Another database")
+    if flow["stg"] and bool(flow["stg"].get("same")) != bool(same):
+        flow["stg"] = None
+        _forget_from(flow, "selection")
+    if same:
+        connection, spec = _same_database_form(flow["src"])
+    else:
+        connection, spec = _connection_form("stg", presets(for_target=True), "DQ_STAGING_PASSWORD")
     _show_note(connection)
     if st.button("Connect to the staging database", key="fl_stg_connect", disabled=connection is None):
         with st.spinner("Connecting..."):
@@ -393,7 +437,7 @@ def _step_stage(flow: dict) -> None:
         if engine is None:
             st.error(why)
         else:
-            flow["stg"] = {"conn": connection, "engine": engine, "spec": spec}
+            flow["stg"] = {"conn": connection, "engine": engine, "spec": spec, "same": bool(same)}
             _forget_from(flow, "selection")
             st.rerun()
     stg = flow["stg"]
@@ -409,7 +453,13 @@ def _step_stage(flow: dict) -> None:
     options = StageOptions(stage_schema=schema.strip())
     for why in options.problems():
         st.error(why)
-    if st.button("Test that this login can write there", key="fl_stg_test", disabled=bool(options.problems())):
+    wrong, careful = same_database_problems(flow["src"]["conn"], stg["conn"], options.stage_schema, meta)
+    for why in wrong:
+        st.error(why)
+    for why in careful:
+        st.warning(why)
+    blocked = bool(options.problems()) or bool(wrong)
+    if st.button("Test that this login can write there", key="fl_stg_test", disabled=blocked):
         ok, why = write_test(stg["engine"], options.stage_schema, stg["conn"].user)
         if ok:
             st.success("A table was created, filled and dropped. Staging can be written.")
@@ -419,7 +469,7 @@ def _step_stage(flow: dict) -> None:
                 st.code(dba_script(stg["conn"].kind, [options.stage_schema], stg["conn"].user), language="sql")
     st.warning("The staging copy holds the real values of every column you did not hide. Treat it like the source.")
     signature = (options.signature(), str(sel.to_dict()), stg["conn"].label)
-    if st.button("Preview the copy", key="fl_preview", disabled=bool(options.problems())):
+    if st.button("Preview the copy", key="fl_preview", disabled=blocked):
         try:
             flow["plans"] = {"sig": signature, "rows": plan_copy(flow["src"]["engine"], sel, meta, options)}
         except Exception as exc:

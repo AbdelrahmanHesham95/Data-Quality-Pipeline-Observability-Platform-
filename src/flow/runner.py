@@ -25,6 +25,7 @@ from src.results.masking import default_policy
 from src.staging.mover import move_plan_rows, move_result_rows, move_tables, plan_move, verify_move
 from src.flow.check_forms import run_flow_checks
 from src.flow.fixes import fix_and_recheck
+from src.flow.same_db import is_same_database, same_database_problems
 from src.staging.stage import stage_plan_rows, stage_result_rows, staged_tables
 
 
@@ -118,6 +119,13 @@ def run_job(job: Job, env: dict | None = None, dry_run: bool = False, say=print,
 
     s = step("4. Copy to staging")
     options = job.stage_options()
+    if is_same_database(source_conn, staging_conn):
+        wrong, careful = same_database_problems(source_conn, staging_conn, options.stage_schema, meta)
+        if wrong:
+            return stop(s, wrong[0])
+        for why in careful:
+            note(s, "careful: " + why)
+        note(s, f"staging is the source's own database, in the new schema {options.stage_schema}")
     try:
         plans = plan_copy(source, job.selection, meta, options)
     except Exception as exc:
