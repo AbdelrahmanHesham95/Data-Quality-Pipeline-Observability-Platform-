@@ -23,7 +23,8 @@ from src.flow.dialects import KIND_LABEL, SchemaError, ensure_schema, explain, k
 from src.flow.job import SAME, Job, resolve
 from src.results.masking import default_policy
 from src.staging.mover import move_plan_rows, move_result_rows, move_tables, plan_move, verify_move
-from src.staging.stage import run_staging_checks, stage_plan_rows, stage_result_rows, staged_tables
+from src.flow.check_forms import run_flow_checks
+from src.staging.stage import stage_plan_rows, stage_result_rows, staged_tables
 
 
 @dataclass
@@ -150,7 +151,7 @@ def run_job(job: Job, env: dict | None = None, dry_run: bool = False, say=print,
 
     s = step("5. Check the staging copy")
     checks = [c for c in job.checks if c.table in staged or not c.table]
-    results_, left_out, _ = run_staging_checks(staging, checks, staged)
+    results_, left_out, _ = run_flow_checks(staging, checks, staged)
     failing = [r for r in results_ if r.status == "fail"]
     report.tables["checks"] = [{"check": r.check_id, "table": r.table, "status": r.status,
                                 "failed rows": r.failed_rows, "failed %": r.failed_pct} for r in results_]
