@@ -30,11 +30,21 @@ SYSTEM_SCHEMAS = {
 # Schemas that hold this tool's own result tables. They are never scanned.
 TOOL_SCHEMAS = {"dq"}
 
+# A schema that starts like this is a staging area made by the guided flow (stg_<database>). A scan of a source skips
+# it too, so a copy made earlier is not mistaken for part of the source. (The tool's own scan of a staging copy names
+# the schema in keep_schemas, and then it is read.)
+TOOL_PREFIXES = ("stg_",)
 
-def is_excluded(schema: str, dialect: str, extra: tuple[str, ...] = ()) -> bool:
-    """True if a schema should be skipped (case does not matter)."""
+
+def is_excluded(schema: str, dialect: str, extra: tuple[str, ...] = (), keep: tuple[str, ...] = ()) -> bool:
+    """True if a schema should be skipped (case does not matter). A schema named in keep is never skipped."""
+    name = schema.lower()
+    if name in {k.lower() for k in keep}:
+        return False
+    if name.startswith(TOOL_PREFIXES):
+        return True
     skip = SYSTEM_SCHEMAS.get(dialect, set()) | TOOL_SCHEMAS | set(extra)
-    return schema.lower() in {s.lower() for s in skip}
+    return name in {s.lower() for s in skip}
 
 
 def oracle_maintained_schemas(engine: Engine) -> tuple[str, ...]:
@@ -121,7 +131,7 @@ def declared_relationships(tables: list[Table]) -> list[Relationship]:
 
 
 def read_portable(engine: Engine, name: str,
-                  exclude_schemas: tuple[str, ...] = ()) -> DatabaseMeta:
+                  exclude_schemas: tuple[str, ...] = (), keep_schemas: tuple[str, ...] = ()) -> DatabaseMeta:
     """Scan one database and return its metadata."""
     insp = inspect(engine)
     dialect = engine.dialect.name
@@ -130,7 +140,7 @@ def read_portable(engine: Engine, name: str,
         exclude_schemas = tuple(exclude_schemas) + oracle_maintained_schemas(engine)
 
     for schema in sorted(insp.get_schema_names(), key=str.lower):
-        if is_excluded(schema, dialect, exclude_schemas):
+        if is_excluded(schema, dialect, exclude_schemas, keep_schemas):
             continue
         tables = sorted(insp.get_table_names(schema=schema), key=str.lower)
         views = sorted(insp.get_view_names(schema=schema), key=str.lower)

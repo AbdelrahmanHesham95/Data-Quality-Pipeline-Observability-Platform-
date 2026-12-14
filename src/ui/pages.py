@@ -1,6 +1,6 @@
 """The pages, in the order they appear in the sidebar."""
 from src.ui import (page_analytics, page_checks, page_connect, page_dashboard, page_fixes, page_jobs, page_run,
-                    page_flow, page_save, page_stage, page_warehouse)
+                    page_flow, page_guided, page_save, page_stage, page_warehouse)
 
 PAGES = {
     "connect": ("1. Connect and scan", page_connect.render),
@@ -16,4 +16,7 @@ PAGES = {
 }
 
 # The guided page comes first in the sidebar. The pages above are the advanced ones, one tool at a time.
-GUIDED = {"flow": ("Guided flow", page_flow.render)}
+GUIDED = {"flow": ("Guided flow (older version)", page_flow.render)}
+
+# The new seven-step guided page. It is the first page of the sidebar; the older pages stay under "Older pages".
+PREVIEW = {"guided": ("Guided flow: 7 steps", page_guided.render)}

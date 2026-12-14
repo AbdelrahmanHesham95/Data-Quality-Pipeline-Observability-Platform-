@@ -106,7 +106,8 @@ class Job:
                            copy_rejects=bool(move.get("copy_rejects", True)), cascade=bool(move.get("cascade", True)),
                            clean_schema=self.schemas.get("clean", "curated"),
                            reject_schema=self.schemas.get("reject", "curated_reject"),
-                           log_schema=self.schemas.get("log", "dq_load"), scope=str(move.get("scope", "clean")))
+                           log_schema=self.schemas.get("log", "dq_load"), scope=str(move.get("scope", "clean")),
+                           table_names=dict(move.get("tables") or {}))
 
     # ---- looking at it --------------------------------------------------------------------------------
 

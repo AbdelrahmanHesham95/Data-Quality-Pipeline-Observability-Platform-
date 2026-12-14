@@ -28,7 +28,7 @@ from sqlalchemy.engine import Engine
 
 from src.checks.definition import CheckDef
 from src.staging.stage import staged_checks
-from src.staging.transform import Prepared, TableTransform, now_utc, prepare
+from src.staging.transform import NAME, Prepared, TableTransform, now_utc, prepare
 from src.warehouse.loader import (CHUNK, REASON_LENGTH, Options, TablePlan, TableResult, _generic, _norm, _now,
                                   _reason, _write_log, plan_load, prepare_target, read_source, target_name)
 
@@ -45,15 +45,29 @@ class _Invalid(Exception):
 class MoveOptions(Options):
     """The options of Phase 9 (which checks reject a row, the safety limit, the schema names), plus the scope."""
     scope: str = "clean"
+    table_names: dict = field(default_factory=dict)       # source table -> its name in the warehouse (default: core_account)
 
     def problems(self) -> list[str]:
         found = super().problems()
         if self.scope not in SCOPES:
             found.append(f"scope '{self.scope}' must be one of: {', '.join(SCOPES)}")
+        for source, new in sorted(self.table_names.items()):
+            if not NAME.match(str(new)):
+                found.append(f"the name '{new}' for {source} must start with a letter or _ and use only letters, digits and _")
+        used: dict[str, str] = {}
+        for source in sorted(self.table_names):
+            other = used.setdefault(str(self.table_names[source]).lower(), source)
+            if other != source:
+                found.append(f"{source} and {other} would both be called {self.table_names[source]}")
         return found
 
     def signature(self) -> tuple:
-        return super().signature() + (self.scope,)
+        return super().signature() + (self.scope, tuple(sorted((k, str(v)) for k, v in self.table_names.items())))
+
+
+def moved_name(options: MoveOptions, source_table: str) -> str:
+    """The name a table has in the warehouse: the one chosen in the options, else the usual one (core.account -> core_account)."""
+    return str(options.table_names.get(source_table) or target_name(source_table))
 
 
 @dataclass
@@ -113,7 +127,7 @@ def _kinds(source: Table) -> list[tuple[str, object, bool]]:
 
 def _tables(source: Table, prepared: Prepared, plan: TablePlan, options: MoveOptions, original: str):
     """(the table of moved rows, the reject table or None)."""
-    schema, name = options.clean_schema, target_name(original)
+    schema, name = options.clean_schema, moved_name(options, original)
     columns = list(prepared.out_columns)
     if options.scope == "all":
         columns.append(Column(FLAG, String(REASON_LENGTH), nullable=True))
@@ -130,7 +144,7 @@ def _tables(source: Table, prepared: Prepared, plan: TablePlan, options: MoveOpt
 def move_table(staging: Engine, target: Engine, plan: TablePlan, options: MoveOptions, original: dict,
                transform: TableTransform | None, label: str, load_id: str) -> tuple[TableResult, Prepared | None]:
     source_table = original[plan.table]
-    result = TableResult(source_table, f"{options.clean_schema}.{target_name(source_table)}")
+    result = TableResult(source_table, f"{options.clean_schema}.{moved_name(options, source_table)}")
     if not plan.movable:
         result.message = plan.problem
         result.rejected_rows = plan.rejected
@@ -246,7 +260,7 @@ def verify_move(target: Engine, move: MovePlan, results: list[TableResult], opti
     if options.scope == "all":
         for source_table in sorted(loaded):
             plan = by_source[source_table]
-            t = table(target_name(source_table), column(FLAG), schema=options.clean_schema)
+            t = table(moved_name(options, source_table), column(FLAG), schema=options.clean_schema)
             with target.connect() as conn:
                 rows = int(conn.execute(select(func.count()).select_from(t)).scalar_one())
                 flagged = int(conn.execute(select(func.count()).select_from(t).where(t.c[FLAG].is_not(None))).scalar_one())
@@ -281,9 +295,9 @@ def verify_move(target: Engine, move: MovePlan, results: list[TableResult], opti
             params = dict(check.params)
             if check.type == "referential":
                 parent_table = move.original[check.params["ref_table"]]
-                params["ref_table"] = f"{options.clean_schema}.{target_name(parent_table)}"
+                params["ref_table"] = f"{options.clean_schema}.{moved_name(options, parent_table)}"
                 params["ref_column"] = made[parent_table].out_names[check.params["ref_column"]]
-            rewritten.append(replace(check, table=f"{options.clean_schema}.{target_name(source_table)}",
+            rewritten.append(replace(check, table=f"{options.clean_schema}.{moved_name(options, source_table)}",
                                      columns=[prepared.out_names[c] for c in check.columns], params=params))
     ran = [{"check": r.check_id, "table": r.table, "rows examined": r.total_rows, "failing rows": r.failed_rows,
             "status": r.status, "note": r.error} for r in run_checks(target, rewritten, None, sample_limit=0)]
