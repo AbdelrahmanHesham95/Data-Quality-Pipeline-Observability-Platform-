@@ -6,6 +6,7 @@ in a job file (to_dict / from_dict). It never holds a password.
     TablePick.columns   None means every column. Primary key columns are always copied: they identify the rows.
     TablePick.hide      {column: "hash" | "shape" | "redact"}: the column is copied, but its values are hidden
     TablePick.where     a filter, for example  status = 'ACTIVE'  (only the rows that match are copied)
+    TablePick.filters   the same filter as clicked together on the page: [{"column", "op", "value", "value2"}, ...]
     TablePick.row_limit 0 means every row; otherwise the first N rows (in key order, so the same rows every time)
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ import copy
 import re
 from dataclasses import asdict, dataclass, field
 
+from src.flow.filters import filter_problems, new_filter
 from src.inspector.model import DatabaseMeta, Table
 from src.results.masking import MODES, mode_from_name
 
@@ -47,6 +49,7 @@ class TablePick:
     hide: dict[str, str] = field(default_factory=dict)
     where: str = ""
     row_limit: int = 0
+    filters: list = field(default_factory=list)   # the row filter as clicked together (src/flow/filters.py); where is built from it
 
     def chosen(self, table: Table) -> list[str]:
         """The columns that are copied, in the table's own order, with the key columns always included."""
@@ -98,6 +101,7 @@ class Selection:
                     found.append(f"{name}: '{mode}' is not a way to hide {column} (use {', '.join(MODES)})")
                 elif column in table.primary_key:
                     found.append(f"{name}: {column} is a key column and cannot be hidden")
+            found += [f"{name}: {why}" for why in filter_problems(table, pick.filters)]
             found += [f"{name}: {why}" for why in validate_where(pick.where)]
             if pick.row_limit < 0:
                 found.append(f"{name}: the row limit cannot be negative")
@@ -140,7 +144,11 @@ class Selection:
     # ---- saving it -----------------------------------------------------------------------------------
 
     def to_dict(self) -> dict:
-        return {"tables": [asdict(p) for p in self.picks.values()]}
+        tables = [asdict(p) for p in self.picks.values()]
+        for item in tables:
+            if not item["filters"]:
+                del item["filters"]                  # a job file that uses no filter builder looks as it always did
+        return {"tables": tables}
 
     @staticmethod
     def from_dict(data: dict) -> "Selection":
@@ -149,7 +157,9 @@ class Selection:
             pick = TablePick(table=str(item["table"]),
                              columns=None if item.get("columns") is None else [str(c) for c in item["columns"]],
                              hide={str(k): str(v) for k, v in (item.get("hide") or {}).items()},
-                             where=str(item.get("where") or ""), row_limit=int(item.get("row_limit") or 0))
+                             where=str(item.get("where") or ""), row_limit=int(item.get("row_limit") or 0),
+                             filters=[new_filter(f.get("column", ""), f.get("op", ""), f.get("value", ""), f.get("value2", ""))
+                                      for f in (item.get("filters") or [])])
             selection.picks[pick.table] = pick
         return selection
 

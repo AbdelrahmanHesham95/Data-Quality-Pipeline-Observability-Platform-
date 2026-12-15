@@ -90,6 +90,10 @@ def box(at, start):
     return found[0]
 
 
+def st_seq(at):
+    return at.session_state["gd_fseq"]
+
+
 def flow_of(at):
     return at.session_state["fl"]
 
@@ -179,11 +183,64 @@ check("nothing was copied by all this, and Continue is not offered",
       not flow_of(at)["staged"] and not [b for b in at.button if b.key == "gd_continue_3"])
 check("the plan is shown before anything is copied: 3 tables", "3 tables," in texts(at) and "will be copied into stg_bankdemo" in texts(at), texts(at))
 
-# an unsafe filter
-widget(at.text_input, f"gd_where_core.customer_{flow_of(at)['version']}").set_value("status = 'ACTIVE'; drop table x")
+# only some rows: the filter is built from a column, a condition and a value
+v = lambda: flow_of(at)["version"]
+branch = lambda: widget(at.selectbox, f"gd_fcol_core.customer_{v()}")
+check("the filter builder offers the columns of the table with their types and no free text",
+      "branch_id  (integer)" in [o for o in branch().options] and not [t for t in at.text_input if t.key.startswith("gd_where_")],
+      [o for o in branch().options])
+branch().select("branch_id")
 at.run()
-check("a filter that is not one plain condition is refused", "semicolon" in texts(at) and not [b for b in at.button if b.key == "gd_copy"], texts(at))
-widget(at.text_input, f"gd_where_core.customer_{flow_of(at)['version']}").set_value("")
+check("the conditions fit the type: a number offers 'is between', not 'contains'",
+      "is between" in widget(at.selectbox, f"gd_fop_core.customer_branch_id_{v()}").options
+      and "contains" not in widget(at.selectbox, f"gd_fop_core.customer_branch_id_{v()}").options)
+widget(at.selectbox, f"gd_fop_core.customer_branch_id_{v()}").select("equals")
+at.run()
+widget(at.text_input, f"gd_fval_core.customer_branch_id_equals_0_{v()}").set_value("not a number")
+at.run()
+at = press(at, f"gd_fadd_core.customer_{v()}")
+check("a value that does not fit the type is refused and no filter is added",
+      "is not a number" in texts(at) and not flow_of(at)["sel"].picks["core.customer"].filters, texts(at))
+widget(at.text_input, f"gd_fval_core.customer_branch_id_equals_0_{v()}").set_value("1")
+at.run()
+at = press(at, f"gd_fadd_core.customer_{v()}")
+pick = flow_of(at)["sel"].picks["core.customer"]
+in_branch = count(SOURCE, "SELECT COUNT(*) FROM core.customer WHERE branch_id = 1")
+check("Add filter adds it, shows it in words, and builds the condition the copy uses",
+      [f["op"] for f in pick.filters] == ["equals"] and pick.where == "branch_id = 1"
+      and "branch_id equals 1" in texts(at) and in_branch > 0, (pick, texts(at)))
+check("the plan counts only the rows that match", [p.rows for p in flow_of(at)["plans"]["rows"] if p.table == "core.customer"] == [in_branch],
+      [(p.table, p.rows) for p in flow_of(at)["plans"]["rows"]])
+widget(at.selectbox, f"gd_fcol_core.customer_{v()}").select("full_name")
+at.run()
+widget(at.selectbox, f"gd_fop_core.customer_full_name_{v()}").select("contains")
+at.run()
+widget(at.text_input, f"gd_fval_core.customer_full_name_contains_1_{v()}").set_value("x; drop table y")
+at.run()
+at = press(at, f"gd_fadd_core.customer_{v()}")
+check("a value that tries to add SQL is refused when it is added",
+      "semicolon" in texts(at) and len(flow_of(at)["sel"].picks["core.customer"].filters) == 1, texts(at))
+widget(at.text_input, f"gd_fval_core.customer_full_name_contains_1_{v()}").set_value("a:b'c")
+at.run()
+at = press(at, f"gd_fadd_core.customer_{v()}")
+pick = flow_of(at)["sel"].picks["core.customer"]
+check("a second filter is joined with AND, and quotes and colons in the value are escaped",
+      len(pick.filters) == 2 and pick.where == "branch_id = 1 AND full_name LIKE '%a\\:b''c%' ESCAPE '!'", pick.where)
+at = press(at, f"gd_fdel_core.customer_0_{v()}")
+pick = flow_of(at)["sel"].picks["core.customer"]
+check("Remove takes a filter away and the condition follows",
+      [f["column"] for f in pick.filters] == ["full_name"] and pick.where.startswith("full_name LIKE"), pick.where)
+at = press(at, f"gd_fdel_core.customer_0_{v()}")
+check("with no filter left every row is copied again", not pick.filters and flow_of(at)["sel"].picks["core.customer"].where == "")
+widget(at.toggle, f"gd_adv_core.customer_{v()}").set_value(True)
+at.run()
+widget(at.text_input, f"gd_where_core.customer_{v()}").set_value("status = 'ACTIVE'; drop table x")
+at.run()
+check("the advanced way (typing the condition) still refuses what is not one plain condition",
+      "semicolon" in texts(at) and not [b for b in at.button if b.key == "gd_copy"], texts(at))
+widget(at.text_input, f"gd_where_core.customer_{v()}").set_value("")
+at.run()
+widget(at.toggle, f"gd_adv_core.customer_{v()}").set_value(False)
 at.run()
 
 # copy
@@ -204,6 +261,23 @@ check("a change after the copy throws the copy away: Continue goes, the copy but
 at = press(at, "gd_copy")
 check("copying again makes it current", [b for b in at.button if b.key == "gd_continue_3"]
       and count(STAGING, "SELECT COUNT(*) FROM pragma_table_info('core_customer', 'stg_bankdemo') WHERE name = 'email'") == 0, texts(at))
+# a filter made on the page really narrows the copy
+widget(at.selectbox, f"gd_fcol_core.customer_{v()}").select("branch_id")
+at.run()
+widget(at.selectbox, f"gd_fop_core.customer_branch_id_{v()}").select("equals")
+at.run()
+widget(at.text_input, f"gd_fval_core.customer_branch_id_equals_{st_seq(at)}_{v()}").set_value("1")
+at.run()
+at = press(at, f"gd_fadd_core.customer_{v()}")
+check("a new filter makes the copy old", "Copy again" in [b.label for b in at.button] or "Copy to staging" in [b.label for b in at.button])
+at = press(at, "gd_copy")
+check("the copy holds only the rows that match the filter",
+      count(STAGING, "SELECT COUNT(*) FROM stg_bankdemo.core_customer") == in_branch
+      and count(STAGING, "SELECT COUNT(*) FROM stg_bankdemo.core_customer WHERE branch_id <> 1") == 0, texts(at))
+at = press(at, f"gd_fdel_core.customer_0_{v()}")
+at = press(at, "gd_copy")
+check("without the filter the copy holds every row again",
+      count(STAGING, "SELECT COUNT(*) FROM stg_bankdemo.core_customer") == count(SOURCE, "SELECT COUNT(*) FROM core.customer"))
 at = press(at, "gd_continue_3")
 check("Continue opens step 4, which suggests the checks by itself", at.radio[0].value == "4 Checks" and "Which checks should run" in texts(at), texts(at))
 

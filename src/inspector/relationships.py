@@ -103,7 +103,10 @@ def infer_relationships(engine: Engine, meta: DatabaseMeta,
     """Return the relationships the database did not declare but the data shows."""
     result = []
     for c in find_candidates(meta):
-        n_values, n_found = measure_overlap(engine, c)
+        try:
+            n_values, n_found = measure_overlap(engine, c)
+        except Exception:
+            continue                          # a table this login cannot read: leave that pair out, keep scanning
         if n_values == 0:
             continue
         overlap = n_found / n_values

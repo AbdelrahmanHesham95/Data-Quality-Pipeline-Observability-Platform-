@@ -1,7 +1,7 @@
 """CHECKPOINT 14: the guided flow in seven steps, with names you choose in the warehouse, as the only page.
 
- 1. the self-tests of Phase 14 pass: steps 1 to 3 (14.1), the checks and the fixes (14.2), the move with names (14.3)
-    and the results (14.4)
+ 1. the self-tests of Phase 14 pass: steps 1 to 3 (14.1), the checks and the fixes (14.2), the move with names (14.3),
+    the results (14.4) and the row filter builder (14.9)
  2. the self-tests of what was there before still pass: the flow and its page, the jobs, the runner, the staging, the
     fixes and the pages that are no longer shown
  3. the web page opens on the seven-step flow, shows no list of pages, and no error
@@ -20,7 +20,8 @@ from streamlit.testing.v1 import AppTest
 from scripts.checkpoint12 import last_line
 from src.flow.job import Job
 
-PHASE14 = [("check_ui_guided", 31), ("check_ui_guided2", 24), ("check_ui_guided3", 38), ("check_ui_guided4", 22)]
+PHASE14 = [("check_ui_guided", 43), ("check_ui_guided2", 24), ("check_ui_guided3", 38), ("check_ui_guided4", 22),
+           ("check_filters", 44)]
 BEFORE = ["check_ui_flow", "check_ui_pages", "check_flow", "check_jobs", "check_runner", "check_staging", "check_fixes13",
           "check_samedb13", "check_staged13"]
 

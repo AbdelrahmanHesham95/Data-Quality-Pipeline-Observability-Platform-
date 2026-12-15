@@ -10,6 +10,8 @@ src/flow/guided*.py, the engine in src/flow/.
 """
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 import streamlit as st
 
@@ -17,6 +19,8 @@ from src.flow.catalog import catalog_rows, scan_catalog
 from src.flow.connections import connect, presets
 from src.flow.copy import copy_tables, plan_copy
 from src.flow.dialects import SCHEMA_WORD, dba_script, explain, kind_of, write_test
+from src.flow.filters import build_where, describe, new_filter, operators_for, values_needed
+from src.flow.filters import kind_of as column_kind
 from src.flow.guided import HIDE_CHOICES, all_suggested_hidden, apply_grid, column_grid, copy_signature, grid_key, \
     hide_suggested, set_picked
 from src.flow.same_db import same_database_problems
@@ -215,14 +219,70 @@ def _columns(flow: dict) -> None:
     apply_grid(table, pick, edited.to_dict("records"))
     if (pick.columns, pick.hide) != before:
         old._forget_from(flow, "selection")
-    with st.expander("Only some rows (optional)"):
-        a, b = st.columns([3, 1])
-        pick.where = a.text_input("Only the rows where", key=old._init(f"gd_where_{focus}_{flow['version']}", pick.where),
-                                  placeholder="for example  status = 'ACTIVE'")
-        pick.row_limit = int(b.number_input("First N rows (0 = all)", min_value=0, step=1000,
-                                            key=old._init(f"gd_limit_{focus}_{flow['version']}", int(pick.row_limit))))
-        for why in validate_where(pick.where):
-            st.error(why)
+    with st.expander("Only some rows (optional)", expanded=bool(pick.filters or pick.where or pick.row_limit)):
+        _rows(flow, table, pick, focus)
+
+
+def _rows(flow: dict, table, pick, focus: str) -> None:
+    """Only some rows: pick a column, a condition and a value, press Add filter. The filters are joined with AND."""
+    version = flow["version"]
+    dialect = flow["src"]["engine"].dialect
+    quote, name = dialect.identifier_preparer.quote, dialect.name
+    by_hand = st.toggle("Write the condition myself (advanced)",
+                        key=old._init(f"gd_adv_{focus}_{version}", bool(pick.where and not pick.filters)))
+    if by_hand:
+        pick.filters = []
+        pick.where = st.text_input("Only the rows where", key=old._init(f"gd_where_{focus}_{version}", pick.where),
+                                   placeholder="for example  status = 'ACTIVE'")
+    else:
+        _filter_builder(version, table, pick, focus, quote, name)
+    pick.row_limit = int(st.number_input("First N rows (0 = all)", min_value=0, step=1000,
+                                         key=old._init(f"gd_limit_{focus}_{version}", int(pick.row_limit))))
+
+
+def _filter_builder(version: int, table, pick, focus: str, quote, dialect: str) -> None:
+    for i, f in enumerate(list(pick.filters)):
+        left, right = st.columns([6, 1])
+        left.write(f"{i + 1}. only the rows where **{describe(f)}**")
+        if right.button("Remove", key=f"gd_fdel_{focus}_{i}_{version}"):
+            del pick.filters[i]
+            st.rerun()
+    types = {c.name: c.generic_type for c in table.columns}
+    seq = st.session_state.setdefault("gd_fseq", 0)
+    a, b, c = st.columns([2, 2, 3])
+    column = a.selectbox("Column", list(types), key=f"gd_fcol_{focus}_{version}",
+                         format_func=lambda n: f"{n}  ({types[n] or 'unknown'})")
+    op = b.selectbox("Condition", operators_for(types[column]), key=f"gd_fop_{focus}_{column}_{version}")
+    need, key = values_needed(op), f"gd_fval_{focus}_{column}_{op}_{seq}_{version}"
+    value = value2 = ""
+    if need:
+        if column_kind(types[column]) == "date":
+            value = c.date_input("Date" if need == 1 else "From", value=date.today(), key=key).isoformat()
+            if need == 2:
+                value2 = c.date_input("To", value=date.today(), key=key + "b").isoformat()
+        else:
+            value = c.text_input("Values, separated by commas" if need == "many" else "Value", key=key)
+            if need == 2:
+                value2 = c.text_input("and", key=key + "b")
+    if st.button("Add filter", key=f"gd_fadd_{focus}_{version}"):
+        new = new_filter(column, op, value, value2)
+        try:
+            why = validate_where(build_where(pick.filters + [new], table, quote, dialect))
+        except ValueError as exc:
+            why = [str(exc)]
+        if why:
+            st.error(why[0])
+        else:
+            pick.filters.append(new)
+            st.session_state["gd_fseq"] = seq + 1
+            st.rerun()
+    if pick.filters:
+        st.caption("All the filters must be true for a row to be copied. Upper and lower case may count as different "
+                   "letters, it depends on the database.")
+    try:
+        pick.where = build_where(pick.filters, table, quote, dialect)
+    except ValueError:
+        pick.where = "1 = 0"            # a filter that cannot be built copies nothing, never everything; the page says why
 
 
 def _copy(flow: dict) -> None:

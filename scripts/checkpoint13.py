@@ -94,6 +94,7 @@ def run() -> bool:
     for module, label in (("check_checks13", "13.1 the checks form and your own SQL"), ("check_fixes13", "13.2 the fixes"),
                           ("check_samedb13", "13.3 staging in the same database"),
                           ("check_final13", "13.4 the staging schema is not part of the source"),
+                          ("check_staged13", "13.4 the staging copy is scanned with the second login"),
                           ("check_flow", "the flow's engine"), ("check_ui_flow", "the guided page")):
         code, line = last_line(module)
         check(f"{label}: {line}", code == 0 and passed(line))
@@ -221,10 +222,15 @@ def run() -> bool:
     # ---- 6. the scan ignores the staging schema; the comparison still agrees
     seen = {}
     for kind in same_ok:
-        seen[kind] = {t.full_name for t in scan_catalog(readers[kind], "bankdemo").tables}
+        # The job's warehouse schemas (curated, reject, log) are real tables of this database, and a login that may read
+        # them sees them. Only the staging schema must stay out of a scan.
+        own = {name for key, name in names_for(kind, same=True).items() if key != "staging"}
+        seen[kind] = {t.full_name for t in scan_catalog(readers[kind], "bankdemo").tables if t.schema not in own}
     check("a scan of the source finds the same tables as before the copy: the staging schema inside it is not listed",
           bool(same_ok) and all(seen[k] == before[k] for k in seen), str({k: sorted(seen[k] ^ before[k]) for k in seen}))
-    compared = subprocess.run([sys.executable, "-m", "scripts.check_databases"], capture_output=True, text=True)
+    ignore = ",".join(n for k in same_ok for key, n in names_for(k, same=True).items() if key != "staging")
+    compared = subprocess.run([sys.executable, "-m", "scripts.check_databases"], capture_output=True, text=True,
+                              env={**os.environ, "DQ_IGNORE_SCHEMAS": ignore})
     agree = compared.returncode == 0 and "ALL DATABASES AGREE" in compared.stdout
     check("the Phase 7 comparison of the three databases still agrees while the staging schema exists", agree,
           (compared.stdout.strip().splitlines() or ["(no output)"])[-3:].__repr__())

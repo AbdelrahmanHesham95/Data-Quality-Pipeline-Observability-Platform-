@@ -294,5 +294,6 @@ def run_staging_checks(staging: Engine, checks: list[CheckDef], staged: dict[str
     meta = None
     if any(c.type == "column_type" for c in rewritten):
         from src.inspector.scan import scan
-        meta = scan(staging, "staging", keep_schemas=tuple(t.split(".")[0] for t in staged.values() if "." in t))
+        schemas = tuple(sorted({t.split(".")[0] for t in staged.values() if "." in t}))
+        meta = scan(staging, "staging", keep_schemas=schemas, only_schemas=schemas)
     return run_checks(staging, rewritten, meta, progress=progress), left_out, rewritten

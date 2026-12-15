@@ -47,6 +47,20 @@ def is_excluded(schema: str, dialect: str, extra: tuple[str, ...] = (), keep: tu
     return name in {s.lower() for s in skip}
 
 
+def unreadable_schemas(engine: Engine) -> tuple[str, ...]:
+    """PostgreSQL only: the schemas this login has no USAGE right on. A scan lists only what the login can read, so the
+    schemas the tool made for itself (the warehouse inside the source database) do not appear in a read-only scan.
+    Empty on any other database, or if the database cannot say."""
+    if engine.dialect.name != "postgresql":
+        return ()
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT nspname FROM pg_namespace WHERE NOT has_schema_privilege(nspname, 'USAGE')"))
+            return tuple(r[0].lower() for r in rows)
+    except Exception:
+        return ()
+
+
 def oracle_maintained_schemas(engine: Engine) -> tuple[str, ...]:
     """The users Oracle itself maintains (SYS, XDB, ...). Empty if the database cannot say."""
     try:
@@ -131,17 +145,22 @@ def declared_relationships(tables: list[Table]) -> list[Relationship]:
 
 
 def read_portable(engine: Engine, name: str,
-                  exclude_schemas: tuple[str, ...] = (), keep_schemas: tuple[str, ...] = ()) -> DatabaseMeta:
+                  exclude_schemas: tuple[str, ...] = (), keep_schemas: tuple[str, ...] = (),
+                  only_schemas: tuple[str, ...] = ()) -> DatabaseMeta:
     """Scan one database and return its metadata."""
     insp = inspect(engine)
     dialect = engine.dialect.name
     meta = DatabaseMeta(name=name, dialect=dialect)
     if dialect == "oracle":
         exclude_schemas = tuple(exclude_schemas) + oracle_maintained_schemas(engine)
+    elif dialect == "postgresql":
+        exclude_schemas = tuple(exclude_schemas) + unreadable_schemas(engine)
 
     for schema in sorted(insp.get_schema_names(), key=str.lower):
         if is_excluded(schema, dialect, exclude_schemas, keep_schemas):
             continue
+        if only_schemas and schema.lower() not in {s.lower() for s in only_schemas}:
+            continue                                  # a scan of the staging copy reads the staging schema only
         tables = sorted(insp.get_table_names(schema=schema), key=str.lower)
         views = sorted(insp.get_view_names(schema=schema), key=str.lower)
         if dialect == "oracle" and not tables and not views:

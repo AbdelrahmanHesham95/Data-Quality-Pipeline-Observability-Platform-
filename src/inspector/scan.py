@@ -21,8 +21,8 @@ EXTRAS = {"mssql": read_mssql_extras, "postgresql": read_postgres_extras, "oracl
 def scan(engine: Engine, name: str,
          exclude_schemas: tuple[str, ...] = (),
          profile: bool = False, sample_rows: int | None = None,
-         keep_schemas: tuple[str, ...] = ()) -> DatabaseMeta:
-    meta = read_portable(engine, name, exclude_schemas, keep_schemas)
+         keep_schemas: tuple[str, ...] = (), only_schemas: tuple[str, ...] = ()) -> DatabaseMeta:
+    meta = read_portable(engine, name, exclude_schemas, keep_schemas, only_schemas)
     extras = EXTRAS.get(meta.dialect)
     if extras is not None:
         extras(engine, meta)

@@ -23,6 +23,9 @@ from src.inspector.scan import scan
 from src.results.store import ResultStore, RunInfo
 
 PACK = "src/checks/packs/bankdemo.yml"
+# Schemas to leave out of the scan, named by the caller (checkpoint13 names the warehouse schemas that its same-database
+# job makes inside the source while this test runs). Empty when the test is run by hand.
+IGNORED = tuple(n.strip() for n in os.environ.get("DQ_IGNORE_SCHEMAS", "").split(",") if n.strip())
 ENV_NEEDED = {
     "mssql": ["MSSQL_HOST", "MSSQL_DB", "MSSQL_READER_USER", "MSSQL_READER_PASSWORD"],
     "postgresql": ["PG_READER_USER", "PG_READER_PASSWORD"],
@@ -80,7 +83,7 @@ def run(readers: dict, writers: dict | None = None) -> bool:
     pack = load_checks(PACK)
     metas, runs, keys = {}, {}, {}
     for kind, engine in readers.items():
-        metas[kind] = scan(engine, "BankDemo")
+        metas[kind] = scan(engine, "BankDemo", exclude_schemas=IGNORED)
         runs[kind] = {r.check_id: r for r in run_checks(engine, pack, metas[kind])}
         with engine.connect() as conn:
             keys[kind] = dict(conn.execute(text("SELECT check_name, expected_count FROM lab.answer_key")).all())
